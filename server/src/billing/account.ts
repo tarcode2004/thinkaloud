@@ -1,7 +1,7 @@
 // Billing accounts, usage totals and entitlement (may this researcher run real sessions?).
 import type { BillingBlockReason, BillingOverview, BillingStatus, BillingUsage } from '@thinkaloud/shared';
 import { db } from '../db.ts';
-import { billingEnabled, billingSettings, findPlan, publicPlan, type ServerPlan } from './config.ts';
+import { billingEnabled, billingSettings, findPlan, publicPlan, voiceMinutes, type ServerPlan } from './config.ts';
 
 export const VOICE_MINUTES = 'voice_minutes';
 const DAY = 864e5;
@@ -73,7 +73,7 @@ export function estimateCost(plan: Pick<ServerPlan, 'monthlyPriceCents' | 'inclu
 }
 
 function sumMinutes(where: string, ...args: (string | number)[]) {
-  const r = db.prepare(`SELECT COALESCE(SUM(quantity), 0) AS m, COUNT(*) AS n FROM usage_events WHERE kind = '${VOICE_MINUTES}' AND ${where}`).get(...args) as { m: number; n: number };
+  const r = db.prepare(`SELECT COALESCE(SUM(quantity), 0) AS m, COUNT(DISTINCT COALESCE(session_id, id)) AS n FROM usage_events WHERE kind = '${VOICE_MINUTES}' AND ${where}`).get(...args) as { m: number; n: number };
   return { minutes: Number(r.m), count: Number(r.n) };
 }
 
@@ -92,6 +92,39 @@ export function usageFor(userId: string, acc: AccountRow | null, now = Date.now(
     trialMinutesUsed: trialing ? trial.minutes : null,
     trialMinutes: trialing ? (plan?.trialMinutes ?? null) : null,
     sessionCount: trialing ? trial.count : period.count,
+  };
+}
+
+/**
+ * Voice minutes of real sessions whose current voice segment has no usage event yet: still running
+ * (or running again after a break), or ended and not yet recorded. Usage is recorded when a session ends, so without these the trial allowance and
+ * the spend cap would only see finished sessions, and any number of sessions started side by side
+ * would all pass the check.
+ */
+export function inFlightMinutes(userId: string, now = Date.now()): number {
+  const rows = db
+    .prepare(
+      `SELECT s.voice_started_at AS started, s.voice_last_seen_at AS seen, s.ended_at AS ended FROM sessions s JOIN studies st ON st.id = s.study_id
+       WHERE st.owner_id = ? AND s.preview = 0 AND s.voice_started_at IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM usage_events u WHERE u.session_id = s.id AND u.kind = '${VOICE_MINUTES}' AND u.segment = s.voice_segment)`,
+    )
+    .all(userId) as { started: number; seen: number | null; ended: number | null }[];
+  let total = 0;
+  for (const r of rows) total += voiceMinutes(r.started, Math.min(now, r.ended ?? r.seen ?? r.started));
+  return total;
+}
+
+/** Recorded usage plus in-flight sessions: what the entitlement decision is based on (the reported usage stays the recorded figure). */
+export function projectedUsage(userId: string, acc: AccountRow, usage: BillingUsage, now = Date.now()): BillingUsage {
+  const extra = inFlightMinutes(userId, now);
+  if (!extra) return usage;
+  const trialing = acc.status === 'trialing';
+  const minutesUsed = usage.minutesUsed + extra;
+  return {
+    ...usage,
+    minutesUsed,
+    ...estimateCost(findPlan(acc.plan), minutesUsed, trialing),
+    trialMinutesUsed: trialing ? (usage.trialMinutesUsed ?? 0) + extra : usage.trialMinutesUsed,
   };
 }
 
@@ -135,7 +168,7 @@ export function decide(acc: AccountRow | null, usage: BillingUsage | null, now: 
 export function entitlement(userId: string, now = Date.now()): { canRunSessions: boolean; blockReason: BillingBlockReason } {
   if (!billingEnabled()) return { canRunSessions: true, blockReason: null };
   const acc = getAccount(userId);
-  const usage = acc ? usageFor(userId, acc, now) : null;
+  const usage = acc ? projectedUsage(userId, acc, usageFor(userId, acc, now), now) : null;
   const blockReason = decide(acc, usage, now);
   return { canRunSessions: blockReason === null, blockReason };
 }
@@ -150,7 +183,8 @@ export function overview(userId: string, now = Date.now()): BillingOverview {
   const acc = getAccount(userId);
   const plan = findPlan(acc?.plan);
   const usage = acc && acc.status !== 'none' ? usageFor(userId, acc, now) : null;
-  const blockReason = decide(acc, usage, now);
+  // Same basis as entitlement(): in-flight sessions count towards the trial allowance and the spend cap.
+  const blockReason = decide(acc, acc && usage ? projectedUsage(userId, acc, usage, now) : usage, now);
   return {
     enabled: true,
     plan: plan ? publicPlan(plan) : null,

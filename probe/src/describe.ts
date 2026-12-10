@@ -43,18 +43,25 @@ function hasPointerCursor(el: Element): boolean {
   }
 }
 
+/** Parent element, stepping out of an (open) shadow root to its host. */
+function parentOf(el: Element): Element | null {
+  if (el.parentElement) return el.parentElement;
+  const root = el.getRootNode?.();
+  return root && (root as ShadowRoot).host instanceof Element ? (root as ShadowRoot).host : null;
+}
+
 /**
  * The element the participant most plausibly meant to click: the nearest
  * interactive ancestor (≤6 levels), else the raw target.
  */
 export function resolveTarget(target: Element): { el: Element; interactive: boolean } {
   let cur: Element | null = target;
-  for (let i = 0; cur && i < 7 && cur !== document.body; i++, cur = cur.parentElement) {
+  for (let i = 0; cur && i < 7 && cur !== document.body; i++, cur = parentOf(cur)) {
     if (isInteractiveSelf(cur)) return { el: cur, interactive: true };
   }
   // No semantic signal: a pointer cursor is the best hint of a JS click handler (React etc.).
   cur = target;
-  for (let i = 0; cur && i < 4 && cur !== document.body; i++, cur = cur.parentElement) {
+  for (let i = 0; cur && i < 4 && cur !== document.body; i++, cur = parentOf(cur)) {
     if (!isAppRoot(cur) && hasPointerCursor(cur)) return { el: cur, interactive: true };
   }
   return { el: target, interactive: false };
@@ -90,12 +97,12 @@ function segment(el: Element): string {
 export function selectorFor(el: Element): string {
   for (const a of TEST_ATTRS) {
     const v = el.getAttribute(a);
-    if (v) return `[${a}="${v.replace(/"/g, '\\"')}"]`;
+    if (v) return `[${a}="${v.slice(0, 80).replace(/"/g, '\\"')}"]`;
   }
   const tag = el.tagName.toLowerCase();
   if (el.id && !looksGenerated(el.id)) return `${tag}#${cssEscape(el.id)}`;
   const name = el.getAttribute('name');
-  if (name && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(el.tagName)) return `${tag}[name="${name.replace(/"/g, '\\"')}"]`;
+  if (name && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(el.tagName)) return `${tag}[name="${name.slice(0, 80).replace(/"/g, '\\"')}"]`;
   const parts: string[] = [];
   let cur: Element | null = el;
   for (let depth = 0; cur && depth < 4 && cur !== document.documentElement; depth++) {
@@ -121,8 +128,23 @@ function labelFor(el: Element): string {
   return he.placeholder || el.getAttribute('name') || '';
 }
 
+/** Regions the app marked as private for the recording (rrweb classes) are private for events too. */
+const MASKED_SELECTOR = '.rr-mask, .rr-block, .rr-ignore';
+function inMaskedRegion(el: Element): boolean {
+  try {
+    return !!el.closest(MASKED_SELECTOR);
+  } catch {
+    return false;
+  }
+}
+
 /** Visible-ish text without ever reading form field values. */
 export function textOf(el: Element): string {
+  if (inMaskedRegion(el)) return '';
+  // Typed content lives in the DOM of rich-text editors: treat it like a field value.
+  if ((el as HTMLElement).isContentEditable) return collapse(el.getAttribute('aria-label') || el.getAttribute('title'));
+  // The page background is not "what was clicked", and reading its text lays out the whole document.
+  if (el === document.body || el === document.documentElement) return '';
   if (FIELD_TAGS.has(el.tagName)) {
     const type = ((el as HTMLInputElement).type || '').toLowerCase();
     if (el.tagName === 'INPUT' && (type === 'submit' || type === 'button' || type === 'reset')) {
@@ -133,7 +155,9 @@ export function textOf(el: Element): string {
   if (el.tagName === 'IMG') return collapse(el.getAttribute('alt'));
   let t = '';
   try {
-    t = (el as HTMLElement).innerText ?? el.textContent ?? '';
+    // innerText forces layout and walks the subtree; for big containers the first words are enough.
+    const raw = el.textContent || '';
+    t = raw.length > 2000 ? raw.slice(0, 400) : ((el as HTMLElement).innerText ?? raw);
   } catch {
     t = el.textContent || '';
   }
@@ -152,9 +176,10 @@ export function describe(el: Element, interactive?: boolean): ElementDescriptor 
   const role = el.getAttribute('role');
   if (role) d.role = role;
   const aria = el.getAttribute('aria-label');
-  if (aria) d.ariaLabel = collapse(aria);
+  if (aria && !inMaskedRegion(el)) d.ariaLabel = collapse(aria);
   const href = el.getAttribute('href');
-  if (href && el.tagName === 'A') d.href = href.split('?')[0].slice(0, 300);
+  // Drop query strings (also inside hash routes): they often carry tokens / PII.
+  if (href && el.tagName === 'A') d.href = /^\s*(javascript|data|blob):/i.test(href) ? href.trim().split(':')[0] + ':' : href.replace(/\?[^#]*/g, '').slice(0, 300);
   return d;
 }
 

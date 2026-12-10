@@ -104,3 +104,69 @@ test('assistance ladder, soft limit and app-visible interview steps round-trip',
   ];
   assert.deepEqual(normalizeProtocol(p).steps, JSON.parse(JSON.stringify(p.steps)));
 });
+
+test('observation checklist: valid items round-trip, ids are made unique and slug-safe, scopes follow step ids', () => {
+  const p = normalizeProtocol({
+    steps: [
+      { type: 'task', id: 'Find Thread', title: 'Find', instruction: 'x' },
+      { type: 'interview', id: 'talk', title: 'Talk', questions: ['a'], showApp: true },
+    ],
+    observations: [
+      {
+        id: 'pill',
+        label: 'Clicked a category pill',
+        description: ' any pill ',
+        steps: ['Find Thread', 'gone'],
+        rules: [
+          { type: 'click_matches', selector: '.pill' },
+          { type: 'hover_matches', selector: 'mark.hl', minMs: '600' },
+          { type: 'hover_matches', text: 'Modified' },
+        ],
+      },
+      { label: 'Said clutter', rules: [{ type: 'said_matches', pattern: 'overwhelm|clutter|too much' }] },
+      { label: 'Said clutter', rules: [{ type: 'url_matches', pattern: '/thread/\\d+' }, { type: 'custom_event', name: 'tip_open' }, { type: 'element_visible', selector: '#more' }, { type: 'text_visible', text: 'more' }] },
+    ],
+    requirements: { desktopOnly: 'true' },
+  });
+  assert.deepEqual(p.observations!.map((o) => o.id), ['pill', 'said_clutter', 'said_clutter_2']);
+  assert.deepEqual(p.observations![0].steps, ['Find_Thread'], 'scope uses the normalized step id; unknown steps are dropped');
+  assert.equal(p.observations![0].description, 'any pill');
+  assert.deepEqual(p.observations![0].rules[1], { type: 'hover_matches', selector: 'mark.hl', minMs: 600 });
+  assert.equal(p.observations![1].steps, undefined, 'no scope = every step that shows the app');
+  assert.equal(p.observations![2].rules.length, 4);
+  assert.deepEqual(p.requirements, { desktopOnly: true });
+  // Stable: what is stored parses to itself.
+  assert.deepEqual(normalizeProtocol(p), p);
+});
+
+test('protocols without the new fields are stored exactly as before', () => {
+  const p = normalizeProtocol(starterProtocol('Acme'));
+  assert.ok(!('observations' in p) && !('requirements' in p));
+  assert.ok(!('observations' in normalizeProtocol({ observations: [] })));
+  assert.ok(!('requirements' in normalizeProtocol({ requirements: { desktopOnly: false } })));
+});
+
+test('observation checklist: bad rules, patterns, duplicate ids and too many items are rejected', () => {
+  const withRule = (rule: unknown) => ({ observations: [{ id: 'a', label: 'A', rules: [rule] }] });
+  const bad: unknown[] = [
+    { type: 'said_matches', pattern: '(' }, // does not compile
+    { type: 'said_matches', pattern: 'x'.repeat(201) }, // too long
+    { type: 'said_matches', pattern: '(a+)+$' }, // catastrophic backtracking
+    { type: 'said_matches', pattern: '(\\w+\\s?){2,}!' },
+    { type: 'said_matches', pattern: '' },
+    { type: 'url_matches', pattern: '[' },
+    { type: 'hover_matches' }, // needs a selector or text
+    { type: 'click_matches', selector: '' },
+    { type: 'hover_matches', selector: '.a', minMs: 5 },
+    { type: 'element_visible', selector: '<script>' },
+    { type: 'looked_at', selector: '.a' },
+  ];
+  for (const r of bad) assert.throws(() => normalizeProtocol(withRule(r)), `should reject ${JSON.stringify(r)}`);
+  for (const ok of ['overwhelm(ing|ed)?', 'too (much|many)', '\\bmodified\\b', '(a|b)+c'])
+    assert.doesNotThrow(() => normalizeProtocol(withRule({ type: 'said_matches', pattern: ok })), ok);
+
+  assert.throws(() => normalizeProtocol({ observations: [{ id: 'same', label: 'A', rules: [] }, { id: 'same', label: 'B', rules: [] }] }), /Duplicate observation id/);
+  const many = (n: number) => ({ observations: Array.from({ length: n }, (_, i) => ({ label: `O${i}`, rules: [] })) });
+  assert.equal(normalizeProtocol(many(40)).observations!.length, 40);
+  assert.throws(() => normalizeProtocol(many(41)));
+});

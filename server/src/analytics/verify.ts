@@ -89,6 +89,27 @@ export function quoteMatchScore(quote: string, text: string): number {
   return lcs(q, tokens(text)) / q.length;
 }
 
+/**
+ * True when the quote is a word-for-word excerpt: each ellipsis-separated part is a contiguous run
+ * of the text's words, in order. quoteMatchScore alone is an in-order subsequence match, which a
+ * quote that leaves words out ("this is easy" from "this is not at all easy") passes in full.
+ */
+export function isVerbatim(quote: string, text: string): boolean {
+  const hay = ` ${tokens(text).join(' ')} `;
+  const parts = quote
+    .split(/\.\.\.|…/)
+    .map((p) => tokens(p).join(' '))
+    .filter(Boolean);
+  if (!parts.length) return false;
+  let from = 0;
+  for (const p of parts) {
+    const i = hay.indexOf(` ${p} `, from);
+    if (i < 0) return false;
+    from = i + p.length + 1; // the closing space may open the next part
+  }
+  return true;
+}
+
 export const MATCH_THRESHOLD = 0.8;
 export const NEAR_WINDOW_MS = 45_000;
 
@@ -97,7 +118,7 @@ export const NEAR_WINDOW_MS = 45_000;
  * (quotes may span two transcript segments). Prefers matches within ±45 s of the cited time.
  */
 export function matchQuote(quote: string, tMs: number, lines: TranscriptLine[]) {
-  let best: { score: number; line: TranscriptLine; near: boolean } | null = null;
+  let best: { score: number; line: TranscriptLine; near: boolean; text: string } | null = null;
   const qLen = tokens(quote).length;
   if (qLen < 2) return null; // single words are not verifiable quotes
   for (let i = 0; i < lines.length; i++) {
@@ -111,7 +132,7 @@ export function matchQuote(quote: string, tMs: number, lines: TranscriptLine[]) 
         !best ||
         (near && !best.near) ||
         (near === best.near && (score > best.score + 1e-9 || (Math.abs(score - best.score) < 1e-9 && Math.abs(lines[i].t - tMs) < Math.abs(best.line.t - tMs))));
-      if (better) best = { score, line: lines[i], near };
+      if (better) best = { score, line: lines[i], near, text };
     }
   }
   return best;
@@ -156,7 +177,8 @@ export function verifyInsights(
             sessionId: c.sessionId,
             participantCode: c.participantCode,
             t: m.line.t,
-            quote: m.score >= 0.95 ? e.quote.trim() : m.line.text.trim(),
+            // The model's wording is shown only when it is a word-for-word excerpt; otherwise what the participant actually said.
+            quote: isVerbatim(e.quote, m.text) ? e.quote.trim() : m.text.trim(),
             verifiedBy: 'quote',
             matchScore: Math.round(m.score * 100) / 100,
             speaker: m.line.speaker,

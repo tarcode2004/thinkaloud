@@ -18,7 +18,8 @@ import type {
 } from '@thinkaloud/shared';
 import { INSTRUMENTS, completionScore } from '@thinkaloud/shared';
 import * as S from './stats.ts';
-import { loadAnswers, loadMetricEvents, loadProtocols, loadSessions, loadTaskResults, loadVariants, type LoadedSession } from './data.ts';
+import { loadAnswers, loadMetricEvents, loadObservationEvents, loadProtocols, loadSessions, loadTaskResults, loadVariants, type LoadedSession } from './data.ts';
+import { sessionObservations, summarizeObservations, type ObservationSummary } from './observations.ts';
 
 // ── Extended shapes (superset of the shared contract; extra fields are additive) ─
 
@@ -108,6 +109,8 @@ export interface StudyAnalyticsX extends StudyAnalytics {
   tasks: { stepId: string; title: string }[];
   instruments: InstrumentId[];
   notes: string[];
+  /** Observation checklist (Protocol.observations): "observed / n" per item and variant. Empty when no protocol has one. */
+  observations: ObservationSummary[];
 }
 
 export interface SessionScores {
@@ -444,7 +447,19 @@ export function computeAnalytics(studyId: string, opts: AnalyticsOptions = {}): 
     tasks: [...taskIndex.values()].map(({ stepId, title }) => ({ stepId, title })),
     instruments: [...instrumentsSeen],
     notes,
+    observations: studyObservations(),
   };
+
+  function studyObservations(): ObservationSummary[] {
+    const current = variants.flatMap((v) => protocols.get(v.protocolId)?.observations ?? []);
+    if (!current.length && !sessions.some((s) => s.protocol?.observations?.length)) return [];
+    const obsEvents = loadObservationEvents(studyId);
+    return summarizeObservations(
+      sessions.map((s) => ({ variantId: s.session.variantId, observations: sessionObservations(s.protocol?.observations, s.steps, obsEvents.get(s.session.id) ?? []) })),
+      variants,
+      current,
+    );
+  }
 }
 
 // ── Comparisons ─────────────────────────────────────────────────────────────

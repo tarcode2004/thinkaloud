@@ -25,6 +25,9 @@ process.env.DATA_DIR = dataDir;
 process.env.OPENAI_API_KEY = 'sk-test';
 
 let aiQueue: string[] = [];
+/** When set, the mock AI answers only after this resolves (to interleave a save with a running check). */
+let aiHold: Promise<void> | null = null;
+let aiArrived: (() => void) | null = null;
 const aiRequests: Record<string, unknown>[] = [];
 const mock = http.createServer((req, res) => {
   let body = '';
@@ -32,8 +35,13 @@ const mock = http.createServer((req, res) => {
   req.on('end', () => {
     aiRequests.push(JSON.parse(body));
     const text = aiQueue.shift() ?? '{"issues":[]}';
-    res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ id: 'r', object: 'response', created_at: 0, status: 'completed', model: 'gpt-5-mini', output: [{ type: 'message', id: 'm', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] }] }));
+    const respond = () => {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ id: 'r', object: 'response', created_at: 0, status: 'completed', model: 'gpt-5-mini', output: [{ type: 'message', id: 'm', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] }] }));
+    };
+    aiArrived?.();
+    if (aiHold) void aiHold.then(respond);
+    else respond();
   });
 });
 
@@ -431,6 +439,32 @@ test('participant: sees the form, invalid or under-age submissions store nothing
   assert.equal(JSON.parse(after.consent).signature.name, undefined);
   assert.doesNotMatch((await owner('GET', `/api/studies/${studyId}/export?table=sessions&format=csv`)).text, /Ada Lovelace/);
   assert.equal((await owner('GET', `/api/studies/${studyId}/demographics`)).json.withInfo, 1);
+});
+
+test('a form saved while the AI check is running is not overwritten by the check result', async () => {
+  let release!: () => void;
+  aiHold = new Promise<void>((r) => (release = r));
+  const arrived = new Promise<void>((r) => (aiArrived = r));
+  aiQueue = ['{"issues":[]}'];
+  try {
+    const before = (await owner('GET', `/api/studies/${studyId}/consent`)).json.form;
+    const check = owner('POST', `/api/studies/${studyId}/consent/check`, {});
+    await arrived; // the check has loaded the form and is waiting for the model
+    const edited = `${before.text}\n\nEdited while the check was running.`;
+    const put = await owner('PUT', `/api/studies/${studyId}/consent`, { text: edited });
+    assert.equal(put.json.form.version, before.version + 1);
+    release();
+    const chk = await check;
+    assert.equal(chk.status, 200, chk.text);
+    const after = (await owner('GET', `/api/studies/${studyId}/consent`)).json.form;
+    assert.equal(after.text, edited, 'the save made during the check survives');
+    assert.equal(after.version, before.version + 1, 'the version does not go backwards');
+    assert.equal(after.lastCheck.checkedAt, chk.json.checkedAt, 'the check result is still remembered');
+  } finally {
+    release();
+    aiHold = null;
+    aiArrived = null;
+  }
 });
 
 test('another account cannot read or change a study consent form', async () => {

@@ -48,6 +48,12 @@ export interface ModerationSettings {
   customRules: string[];
   /** Allow the participant to type instead of speak. */
   allowTextFallback: boolean;
+  /**
+   * Ask "How do you feel that went?" when the participant says they are done with a task (default true).
+   * false: after "I'm done" (spoken or the button) the outcome is recorded at once and the post-task
+   * questions follow — no automatic wrap-up question.
+   */
+  taskWrapUp?: boolean;
 }
 
 export interface ConsentSettings {
@@ -107,6 +113,51 @@ export type SuccessRule =
   | { type: 'click_matches'; selector?: string; text?: string } // participant clicks a matching element
   | { type: 'custom_event'; name: string }; // app called window.ThinkAloud.track(name)
 
+/**
+ * Hidden observation checklist ("organic discovery"): things the researcher wants to know whether
+ * the participant did UNPROMPTED. Evaluated silently in the participant client: neither the
+ * moderator model nor the participant is ever told, and a match never affects task success, the
+ * completion score or the assistance ladder. The first match per (item, step) is logged as an
+ * `observation` event with data.kind = 'checklist' (see ObservationHitData).
+ *
+ * The app-behaviour rules are the SuccessRule shapes; in an observation, `selector` of
+ * click_matches is a real CSS selector tested in the app with `Element.closest()` (the clicked
+ * element or any ancestor), like hover_matches.
+ */
+export type ObservationRule =
+  | SuccessRule
+  /**
+   * The pointer stayed on an element for `minMs` (default 400). `selector`: a CSS selector — matches
+   * when the pointer is on that element or anywhere inside it (`closest`). `text`: case-insensitive
+   * substring of the element's visible text (first 120 characters) or aria-label.
+   */
+  | { type: 'hover_matches'; selector?: string; text?: string; minMs?: number }
+  /**
+   * Case-insensitive regular expression (≤ 200 characters) tested against what the PARTICIPANT said
+   * (transcribed speech) or typed while a scoped step was running.
+   */
+  | { type: 'said_matches'; pattern: string };
+
+export type ObservationRuleType = ObservationRule['type'];
+
+export interface ObservationItem {
+  /** Unique within the protocol; used in events, analytics and export columns (`obs_<id>`). */
+  id: ID;
+  /** Researcher-facing name, e.g. "Hovered a highlighted passage". */
+  label: string;
+  description?: string;
+  /** Step ids this item is watched in. Empty / absent = every step while the app is visible. */
+  steps?: ID[];
+  /** ANY rule matching marks the item as observed. */
+  rules: ObservationRule[];
+}
+
+/** Session requirements checked on the participant's landing page, before consent. */
+export interface SessionRequirements {
+  /** Only desktop / laptop computers (mouse or trackpad): phones and tablets are turned away before a session exists. */
+  desktopOnly?: boolean;
+}
+
 export type StepType = 'instruction' | 'question' | 'task' | 'questionnaire' | 'interview';
 
 interface StepBase {
@@ -124,6 +175,12 @@ export interface InstructionStep extends StepBase {
   showApp?: boolean;
   /** Free exploration time in seconds (0 = move on once script is delivered). */
   exploreSeconds?: number;
+  /**
+   * With showApp: CSS selector of something the app itself shows over the page, such as its guided tour.
+   * The step ends as soon as that has appeared and closed again (finished or skipped), or when it never
+   * appears; `exploreSeconds` is then the longest it may take.
+   */
+  endWhenClosed?: string;
   /** With showApp: app path to load when the step starts (default: wherever the app is). */
   startPath?: string;
 }
@@ -224,6 +281,8 @@ export interface Protocol {
   intro: string;
   /** Spoken at the very end. */
   closing: string;
+  /** The intro a person reads out in a human-moderated session (the moderator console shows it instead of `intro`). */
+  moderatedIntro?: string;
   moderation: ModerationSettings;
   consent: ConsentSettings;
   steps: Step[];
@@ -231,6 +290,10 @@ export interface Protocol {
   randomizeTasks: boolean;
   /** Estimated duration in minutes (shown on the landing page). */
   estimatedMinutes: number;
+  /** Hidden observation checklist (see ObservationItem). Optional: absent in older protocols. */
+  observations?: ObservationItem[];
+  /** Device requirements for taking part (see SessionRequirements). Optional: absent in older protocols. */
+  requirements?: SessionRequirements;
 }
 
 // ── Studies, apps, variants, links ───────────────────────────────────────────
@@ -327,6 +390,8 @@ export interface StudyLink {
   redirectUrl: string | null;
   active: boolean;
   createdAt: Millis;
+  /** 'moderated': a person runs the session (no AI voice); see "Human-moderated sessions". Default 'ai'. */
+  mode?: LinkMode;
 }
 
 // ── Sessions ─────────────────────────────────────────────────────────────────
@@ -339,6 +404,11 @@ export interface ConsentRecord {
   audio: boolean;
   screen: boolean;
   eyeTracking: boolean;
+  /**
+   * false: the participant agreed to eye tracking but it was not used in this session (calibration was
+   * too inaccurate, skipped or unavailable) — no gaze was captured. Set by the server from `eyetracking.disabled`.
+   */
+  eyeTrackingEffective?: boolean;
   ageConfirmed: boolean;
   /** Study consent form (see "Consent" below): the version and content hash the participant agreed to. */
   formVersion?: number;
@@ -358,9 +428,15 @@ export interface DeviceInfo {
   dpr: number;
   timezone: string;
   language: string;
+  /** Input capabilities (newer clients): any fine pointer that can hover (mouse / trackpad), touch points, UA says mobile. */
+  finePointer?: boolean;
+  maxTouchPoints?: number;
+  uaMobile?: boolean;
 }
 
 export interface Session {
+  /** Set when the variant came from the participant's ranking (see AssignmentRule). */
+  assignment?: SessionAssignment;
   id: ID;
   studyId: ID;
   variantId: ID;
@@ -381,8 +457,12 @@ export interface Session {
   gazeErrorPx?: number | null;
   /** Researcher preview session (excluded from analytics by default). */
   preview?: boolean;
+  /** The participant chose "Finish early": the session is `completed`, its remaining steps were not done, the data is kept. */
+  endedEarly?: boolean;
   /** Participant info collected at consent (field id → value). Deleted on withdrawal. */
   participantInfo?: ParticipantInfo | null;
+  /** Run by a person instead of the AI moderator (started from a 'moderated' link). */
+  moderated?: boolean;
 }
 
 export type TaskOutcome = 'success' | 'partial' | 'failure' | 'abandoned' | 'timeout';
@@ -427,8 +507,18 @@ export interface Answer {
 export type EventKind =
   // session lifecycle
   | 'session.start' | 'session.end' | 'session.withdraw' | 'session.error'
+  // the participant came back to the same session after a reload / reopened tab: data { stepIndex, gapMs, count }
+  | 'session.resumed'
+  // the participant paused the session (button or by asking the moderator) / resumed it: data { source, stepIndex } /
+  // { pausedMs, stepIndex }. While paused nothing is listened to and no task time runs.
+  | 'session.paused' | 'session.resumed_from_pause'
+  // "Finish early" (keeps the data): data { source: 'button' | 'voice', stepIndex, stepId, remainingSteps }; followed by
+  // session.end { status: 'completed', endedEarly: true }
+  | 'session.finish_early'
   // media: data { t } = session-clock time the recording started (audio files are aligned to this)
   | 'media.audio_start' | 'eyetracking.calibrated'
+  // eye tracking was agreed to but is not used: data { reason: 'poor_calibration' | 'skipped' | 'unavailable', errorPx?, attempts? }
+  | 'eyetracking.disabled'
   // protocol
   | 'step.enter' | 'step.exit' | 'task.start' | 'task.end' | 'task.resume' | 'task.assist' | 'answer'
   // conversation
@@ -438,9 +528,10 @@ export type EventKind =
   | 'app.ready' | 'app.navigate' | 'app.click' | 'app.dead_click' | 'app.rage_click' | 'app.input' | 'app.change'
   | 'app.scroll' | 'app.focus' | 'app.error' | 'app.console_error' | 'app.network_error' | 'app.custom' | 'app.visibility'
   | 'app.crash' // iframe stopped responding / white screen / fatal error
+  | 'app.hover' // the pointer rested on an element (HoverData); never shown to the moderator
   // high-frequency streams (batched points)
   | 'mouse' | 'gaze'
-  // researcher
+  // researcher / runner notes: data.kind says which ('checklist' = an observation checklist hit, ObservationHitData)
   | 'note' | 'observation';
 
 export interface SessionEvent<D = Record<string, unknown>> {
@@ -480,6 +571,55 @@ export interface ClickData {
   vh: number;
   path: string; // app location pathname+search+hash
   el: ElementDescriptor;
+}
+
+/** `app.click` from newer probes: `watch` lists the watched selectors (see HostToProbe 'watch') the clicked element is, or is inside. */
+export interface WatchedClickData extends ClickData {
+  watch?: string[];
+}
+
+/**
+ * `app.hover`: the pointer stayed on the same element for a dwell threshold (≈400 ms). Emitted once
+ * per element per dwell and capped per minute. `el` is the innermost element under the pointer — or,
+ * with `region`, the element matching a watched selector that the pointer stayed inside (moving
+ * between its children does not restart that dwell).
+ */
+export interface HoverData {
+  el: ElementDescriptor;
+  /** How long the pointer had been on / inside `el` when the event was emitted (ms). */
+  dwellMs: number;
+  x: number; // viewport px inside the app
+  y: number;
+  vw: number;
+  vh: number;
+  path: string;
+  /** Watched selectors `el` is, or is inside (present whenever the probe has a watch list). */
+  watch?: string[];
+  /** `el` is the element matching a watched selector (not the innermost element). */
+  region?: boolean;
+}
+
+/**
+ * Payload of an `observation` event with kind 'checklist': the first time an observation item
+ * matched in a step. `stepId` is also the event's stepId; `t` the event's session time.
+ */
+export interface ObservationHitData {
+  kind: 'checklist';
+  /** ObservationItem.id / label at the time. */
+  id: ID;
+  label: string;
+  stepId: ID;
+  /** Type of the rule that matched. */
+  rule: ObservationRuleType;
+  /** ms since session start. */
+  t: number;
+  /** What matched, ≤ 160 characters: the element text / selector, the URL, the words said, the event name. */
+  detail: string;
+  /** A hint (task.assist) or a moderator probe had already happened in this step before the match. */
+  afterAssist: boolean;
+  /** Task steps: 'briefing' | 'active' (never 'post': observations stop when the task ends). */
+  phase?: string;
+  [k: string]: unknown;
 }
 
 /** Batched points: [t, x, y] tuples (t = ms since session start, x/y viewport px of the app). */
@@ -533,7 +673,14 @@ export type HostToProbe =
   | { source: 'thinkaloud-host'; type: 'config'; sessionId: ID; recordScreen: boolean; maskAllInputs: boolean; mouseSampleMs: number }
   | { source: 'thinkaloud-host'; type: 'navigate'; path: string }
   | { source: 'thinkaloud-host'; type: 'dom_query'; requestId: string; selector?: string; text?: string }
-  | { source: 'thinkaloud-host'; type: 'pause' | 'resume' };
+  /**
+   * CSS selectors the host wants click / hover events tagged with (`data.watch`), replacing any earlier
+   * list. `hoverMs`: emit a region `app.hover` once the pointer has stayed inside a matching element this long.
+   */
+  | { source: 'thinkaloud-host'; type: 'watch'; selectors: { selector: string; hoverMs?: number }[] }
+  | { source: 'thinkaloud-host'; type: 'pause' | 'resume' }
+  /** Give the page keyboard focus (window.focus()), so arrow keys / Page Down scroll it without a click first. */
+  | { source: 'thinkaloud-host'; type: 'focus' };
 
 // ── Analytics ────────────────────────────────────────────────────────────────
 
@@ -633,11 +780,38 @@ export interface PublicLinkInfo {
   /** The study's consent form, when the researcher has turned it on (replaces `consent.text`). */
   consentForm?: PublicConsentForm | null;
   available: boolean;
+  /** Asked before consent when the study assigns variants from the participant's ranking. */
+  assignment?: { prompt: string; options: { id: ID; label: string }[] };
+  /** Device requirements of the protocol (checked on the landing page, before consent). */
+  requirements?: SessionRequirements;
+  /** A person moderates sessions from this link (no AI voice). */
+  moderated?: boolean;
   /** 'unavailable' is deliberately vague (e.g. the owner's plan lapsed): participants never see billing details. */
   unavailableReason?: 'closed' | 'paused' | 'full' | 'expired' | 'draft' | 'inactive' | 'unavailable';
 }
 
+/**
+ * How a study assigns variants from something the participant tells us before consent, instead of
+ * balanced-random. 'rank_middle': they rank the options (most to least familiar) and get the middle one.
+ */
+export interface AssignmentRule {
+  kind: 'rank_middle';
+  /** Shown above the options, e.g. "Which of these topics do you know best?". */
+  prompt: string;
+  options: { variantId: ID; label: string }[];
+}
+
+/** What the participant ranked and which variant that gave them. */
+export interface SessionAssignment {
+  kind: 'rank_middle';
+  /** Their order, first = ranked highest. */
+  ranking: { variantId: ID; label: string }[];
+  chosenVariantId: ID;
+}
+
 export interface StartSessionRequest {
+  /** Answer to the study's assignment question: variant ids, ranked first to last. */
+  assignmentRanking?: ID[];
   urlParams: Record<string, string>;
   device: DeviceInfo;
   consent: ConsentRecord;
@@ -661,6 +835,47 @@ export interface StartSessionResponse {
   appUrl: string | null;
   appInstrumented: boolean;
   redirectUrl: string | null;
+  /** A person moderates this session: no AI voice; the page only records, transcribes and shows the task. */
+  moderated?: boolean;
+}
+
+/**
+ * `GET /api/p/sessions/:sid/resume` — everything a participant client needs to continue a session it
+ * already started (page reload, reopened tab). The server is authoritative: ended, withdrawn and
+ * expired sessions are refused (409 / 410) and never resumed.
+ */
+export interface ResumeSessionResponse extends Omit<StartSessionResponse, 'secret'> {
+  /** Server clock now, and when the session began (null = consented but never begun). */
+  now: Millis;
+  startedAt: Millis | null;
+  progress: SessionProgress;
+}
+
+export interface SessionProgress {
+  /** The step the participant was on (index into `steps`): -1 = intro, steps.length = closing. */
+  stepIndex: number;
+  /** Steps before `stepIndex`: complete, never repeated. */
+  completedStepIds: ID[];
+  /** Answers already saved (all steps): never asked again. */
+  answers: Pick<Answer, 'stepId' | 'questionId' | 'text' | 'value' | 'choices' | 'declined' | 'source'>[];
+  /** Tasks whose outcome is recorded. */
+  taskResults: Pick<TaskResult, 'stepId' | 'outcome' | 'source' | 'startedAt' | 'endedAt'>[];
+  /** The current step is a task that was running (no outcome yet): time already spent on it. */
+  currentTask: { stepId: ID; startedAt: Millis; activeMs: number } | null;
+  /** Questions of the current step the participant skipped or left unanswered (not asked again). */
+  skippedQuestionIds: ID[];
+  /** Server time of the last activity before this resume. */
+  lastActivityAt: Millis;
+  /** First free event `seq` (leaves a gap after the stored events for late uploads of the old page). */
+  nextEventSeq: number;
+  /** First free rrweb chunk number. */
+  nextRrwebSeq: number;
+  /** Audio track for the recording after this resume (a new recording is a new file: `mixed`, `mixed_r1`, …). */
+  audioTrack: string;
+  /** How many times this session has been resumed before. */
+  resumeCount: number;
+  /** Observation checklist hits already logged (item id + step id): not logged again after a reload. */
+  observed?: { id: ID; stepId: ID }[];
 }
 
 /** Realtime backends: OpenAI's Realtime API, or a self-hosted OpenRealtime server (REALTIME_BASE_URL). */
@@ -942,4 +1157,115 @@ export interface DemographicsResponse {
   sessions: number;
   withInfo: number;
   breakdowns: DemographicsBreakdown[];
+}
+
+// ── Human-moderated sessions ─────────────────────────────────────────────────
+//
+// A 'moderated' participant link starts a session without the AI voice: a person runs it (in the room
+// or on a call). The participant's page still records audio, the replay, clicks, mouse and gaze,
+// transcribes what is said (self-hosted speech-to-text only, no language model) and shows the current
+// task in writing. The study's moderator link (/m/:token) opens the moderator console on another
+// device: the script, the live state of every session of the study, and remote control.
+
+export type LinkMode = 'ai' | 'moderated';
+
+/** Sent from the moderator console to the participant's page (delivered in order, at most a few seconds late). */
+export type ModeratorCommand =
+  | { type: 'next' }
+  | { type: 'prev' }
+  /** -1 = intro … steps.length = closing. */
+  | { type: 'goto'; index: number }
+  /** Start the task clock now (otherwise it starts with the participant's first click or key press in the app). */
+  | { type: 'task_start' }
+  | { type: 'task_end'; outcome: TaskOutcome }
+  /** Withdraw the recorded outcome and let the task run on. */
+  | { type: 'task_reopen' }
+  /** A hint was given: 'general' caps the completion score at 1, 'direct' at 0. `text`: what was said. */
+  | { type: 'assist'; level: 'general' | 'direct'; text?: string }
+  | { type: 'answer'; stepId: ID; questionId: ID; value?: number; text?: string; choices?: string[] }
+  | { type: 'note'; text: string }
+  | { type: 'pause' }
+  | { type: 'resume' }
+  | { type: 'reload_app' }
+  /** End the session as completed (data kept). */
+  | { type: 'finish' };
+
+/** What the participant's page reports with every sync (about every 1.5 s). */
+export interface ModeratedLiveState {
+  /** -1 = intro … total = closing. */
+  index: number;
+  total: number;
+  stepId: ID | null;
+  taskPhase: 'briefing' | 'active' | 'post' | null;
+  /** Wall clock when the task clock started (null = not running). */
+  taskStartedAt: Millis | null;
+  taskOutcome: TaskOutcome | null;
+  assists: AssistanceSummary;
+  paused: boolean;
+  ended: boolean;
+  appVisible: boolean;
+  appStatus: string;
+  appPath: string | null;
+  recording: boolean;
+  mic: boolean;
+  /** Speech-to-text connection: 'on', 'connecting', 'off' (unavailable or no microphone). */
+  transcription: 'on' | 'connecting' | 'off';
+  eyeTracking: boolean;
+  /** `${stepId}::${questionId}` → answer. */
+  answers: Record<string, { text?: string; value?: number; choices?: string[]; declined?: boolean }>;
+  /** A success rule of the current task matched (shown to the moderator; never ends the task by itself). */
+  ruleHit: string | null;
+}
+
+export interface ModeratorSessionSummary {
+  id: ID;
+  participantCode: string;
+  status: SessionStatus;
+  variantName: string;
+  moderated: boolean;
+  preview: boolean;
+  createdAt: Millis;
+  startedAt: Millis | null;
+  endedAt: Millis | null;
+  /** The participant's page synced within the last 10 s. */
+  live: boolean;
+  lastSeenAt: Millis | null;
+  stepIndex: number | null;
+  stepTitle: string | null;
+}
+
+/** GET /api/m/:token */
+export interface ModeratorOverview {
+  studyName: string;
+  /** Moderated participant links of the study (to open on the participant's device). */
+  participantLinks: { name: string; url: string }[];
+  sessions: ModeratorSessionSummary[];
+  now: Millis;
+}
+
+export interface ModeratorFeedItem {
+  t: number;
+  at: Millis;
+  kind: EventKind;
+  stepId: ID | null;
+  /** One line, e.g. 'Clicked "Evidence" (button)' or what was said. */
+  text: string;
+}
+
+/** GET /api/m/:token/sessions/:sid */
+export interface ModeratorSessionDetail {
+  session: ModeratorSessionSummary;
+  protocol: Pick<Protocol, 'title' | 'intro' | 'closing' | 'observations'>;
+  steps: Step[];
+  /** Latest sync from the participant's page (null = never synced, e.g. an AI-moderated or old session). */
+  state: ModeratedLiveState | null;
+  taskResults: Pick<TaskResult, 'stepId' | 'outcome' | 'source' | 'durationMs'>[];
+  /** Observation checklist hits so far. */
+  observed: { id: ID; stepId: ID | null; t: number }[];
+  notes: { t: number; at: Millis; stepId: ID | null; text: string }[];
+  /** Most recent activity, newest last (clicks, navigation, speech). */
+  feed: ModeratorFeedItem[];
+  /** Commands sent but not yet picked up by the participant's page. */
+  pendingCommands: number;
+  now: Millis;
 }

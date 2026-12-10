@@ -495,9 +495,10 @@ test('Google sign-in links an existing account by verified email, then signs in 
     assert.doesNotMatch(JSON.stringify(r.json), /google_sub|password|3000003/);
     assert.equal(userRow('link@example.com')!.google_sub, '3000003');
     assert.equal((await g('GET', '/api/auth/me')).json.user.email, 'link@example.com');
-    // Sessions opened before the link are ended (pre-registered accounts); the password still works.
+    // Sessions opened before the link are ended and the unverified password no longer signs in
+    // (whoever pre-registered the email would otherwise keep access).
     assert.equal((await client()('GET', '/api/auth/me', undefined, { Authorization: `Bearer ${oldToken}` })).status, 401);
-    assert.equal((await client()('POST', '/api/auth/login', { email: 'link@example.com', password: 'link-password' })).status, 200);
+    assert.equal((await client()('POST', '/api/auth/login', { email: 'link@example.com', password: 'link-password' })).status, 401);
     // Bearer token from the Google sign-in works cross-origin.
     assert.equal((await client()('GET', '/api/auth/me', undefined, { Authorization: `Bearer ${r.json.token}` })).status, 200);
 

@@ -103,14 +103,20 @@ export function sendAudio(req: Request, res: Response, sid: string, track: strin
     if (fEnd < start || fStart > end) return;
     parts.push({ file: f, from: Math.max(0, start - fStart), to: Math.min(sizes[i] - 1, end - fStart) });
   });
+  let current: fs.ReadStream | null = null;
   const next = () => {
     const p = parts.shift();
     if (!p) return void res.end();
-    const s = fs.createReadStream(p.file, { start: p.from, end: p.to });
+    const s = (current = fs.createReadStream(p.file, { start: p.from, end: p.to }));
     s.on('error', () => res.destroy());
     s.on('end', next);
     s.pipe(res, { end: false });
   };
+  // A seek aborts the request: pipe() only unpipes then, it does not close the file.
+  res.on('close', () => {
+    parts.length = 0;
+    current?.destroy();
+  });
   next();
 }
 

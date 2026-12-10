@@ -10,6 +10,7 @@ import type {
   Protocol,
   ProtocolRecord,
   Session,
+  SessionAssignment,
   SessionEvent,
   Step,
   Study,
@@ -112,7 +113,13 @@ export function linkFromRow(r: Row): StudyLink {
     redirectUrl: nullStr(r.redirect_url),
     active: Boolean(r.active),
     createdAt: Number(r.created_at),
+    mode: r.mode === 'moderated' ? 'moderated' : 'ai',
   };
+}
+
+/** The moderator console of a study (`/m/:token`). */
+export function moderatorUrl(token: string): string {
+  return `${config.publicUrl}/m/${token}`;
 }
 
 /** Never includes the session secret. */
@@ -133,7 +140,10 @@ export function sessionFromRow(r: Row): Session {
     createdAt: Number(r.created_at),
     gazeErrorPx: nullNum(r.gaze_error_px),
     preview: Boolean(r.preview),
+    ...(r.ended_early ? { endedEarly: true } : {}),
+    ...(r.assignment ? { assignment: json.parse<SessionAssignment | undefined>(r.assignment, undefined) } : {}),
     participantInfo: json.parse<ParticipantInfo | null>(r.participant_info, null),
+    ...(r.moderated ? { moderated: true } : {}),
   };
 }
 

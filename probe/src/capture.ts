@@ -11,14 +11,35 @@ const on = (target: EventTarget, type: string, fn: (e: any) => void, opts: AddEv
 let mutationCount = 0;
 let urlChangeCount = 0;
 
+const MO_OPTS: MutationObserverInit = { subtree: true, childList: true, attributes: true, characterData: true };
+let mo: MutationObserver | undefined;
+let observedRoots: WeakSet<Node> | undefined;
+
 function observeMutations() {
   try {
-    const mo = new MutationObserver((records) => {
+    mo = new MutationObserver((records) => {
       mutationCount += records.length;
     });
-    mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+    observedRoots = new WeakSet();
+    mo.observe(document.documentElement, MO_OPTS);
   } catch {
     /* ignore */
+  }
+}
+
+/**
+ * The document observer does not see inside shadow roots, so a click that only changes a web
+ * component's shadow DOM would look dead. Start watching the (open) shadow roots on the click's
+ * path; this runs in the capture phase, before the component's own handlers mutate anything.
+ */
+function observeShadowRoots(path: EventTarget[]) {
+  if (!mo || !observedRoots || typeof ShadowRoot === 'undefined') return;
+  for (let i = 0; i < path.length && i < 60; i++) {
+    const n = path[i];
+    if (n instanceof ShadowRoot && !observedRoots.has(n)) {
+      observedRoots.add(n);
+      mo.observe(n, MO_OPTS);
+    }
   }
 }
 
@@ -63,8 +84,12 @@ let rageReported = false;
 
 function clickHandler(e: MouseEvent) {
   if (state.paused) return;
-  const target = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement;
+  // Inside open shadow roots e.target is retargeted to the host: take the real innermost element.
+  const path = e.composedPath?.() ?? [];
+  const inner = path[0] ?? e.target;
+  const target = inner instanceof Element ? inner : (inner as Node | null)?.parentElement;
   if (!target) return;
+  if (path.length) observeShadowRoots(path);
   const { el, interactive } = resolveTarget(target);
   const desc = describe(el, interactive);
   const data = {
@@ -76,6 +101,8 @@ function clickHandler(e: MouseEvent) {
     vh: window.innerHeight,
     path: currentPath(),
     el: desc,
+    // Watched selectors (host 'watch' message) the clicked element is, or is inside.
+    ...(watchList.length ? { watch: watchedBy(target) } : {}),
   };
   emit('app.click', data);
 
@@ -225,7 +252,9 @@ function errorHandler(e: ErrorEvent | Event) {
   if (target && target !== (window as unknown) && target instanceof Element) {
     // Resource failed to load (<img>, <script>, <link>).
     const src = target.getAttribute('src') || target.getAttribute('href') || '';
-    emit('app.network_error', { kind: 'resource', tag: target.tagName.toLowerCase(), url: stripQuery(src), status: 0, path: currentPath() });
+    // data:/blob: sources would put the whole payload in the event.
+    const url = /^\s*(data|blob):/i.test(src) ? src.trim().split(':')[0] + ':' : collapse(stripQuery(src), 300);
+    emit('app.network_error', { kind: 'resource', tag: target.tagName.toLowerCase(), url, status: 0, path: currentPath() });
     return;
   }
   const ee = e as ErrorEvent;
@@ -250,13 +279,21 @@ function rejectionHandler(e: PromiseRejectionEvent) {
   });
 }
 
+/** console.error arguments can be huge (stores, DOM-backed objects): cap the work, not just the output. */
 function stringifyArg(a: unknown): string {
   if (a instanceof Error) return a.message;
-  if (typeof a === 'string') return a;
+  if (typeof a === 'string') return a.length > 600 ? a.slice(0, 600) : a;
+  if (a === null || typeof a !== 'object') return String(a);
+  if (typeof Node !== 'undefined' && a instanceof Node) return `<${a.nodeName.toLowerCase()}>`;
   try {
-    return JSON.stringify(a) ?? String(a);
+    let budget = 200;
+    const json = JSON.stringify(a, (_k, v) => {
+      if (--budget < 0) throw new Error('too large');
+      return typeof v === 'string' && v.length > 300 ? v.slice(0, 300) : v;
+    });
+    return json ?? String(a);
   } catch {
-    return String(a);
+    return Object.prototype.toString.call(a);
   }
 }
 
@@ -324,10 +361,13 @@ function patchXhr() {
   const proto = XMLHttpRequest.prototype;
   const open = proto.open;
   const send = proto.send;
-  const meta = new WeakMap<XMLHttpRequest, { method: string; url: string; start: number; aborted?: boolean }>();
+  const meta = new WeakMap<XMLHttpRequest, { method: string; url: string; start: number; aborted?: boolean; listening?: boolean }>();
   proto.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: unknown[]) {
     try {
-      meta.set(this, { method, url: String(url), start: 0 });
+      // A reused XHR keeps its listeners: update the record instead of replacing it.
+      const m = meta.get(this);
+      if (m) Object.assign(m, { method, url: String(url), start: 0, aborted: false });
+      else meta.set(this, { method, url: String(url), start: 0 });
     } catch {
       /* ignore */
     }
@@ -338,14 +378,18 @@ function patchXhr() {
       const m = meta.get(this);
       if (m) {
         m.start = now();
-        this.addEventListener('abort', () => (m.aborted = true));
-        this.addEventListener(
-          'loadend',
-          safe(() => {
-            if (m.aborted) return;
-            if (this.status >= 400 || this.status === 0) reportNetwork(m.method, m.url, this.status, this.status === 0 ? 'Network failure' : this.statusText, now() - m.start);
-          }),
-        );
+        m.aborted = false;
+        if (!m.listening) {
+          m.listening = true;
+          this.addEventListener('abort', () => (m.aborted = true));
+          this.addEventListener(
+            'loadend',
+            safe(() => {
+              if (m.aborted) return;
+              if (this.status >= 400 || this.status === 0) reportNetwork(m.method, m.url, this.status, this.status === 0 ? 'Network failure' : this.statusText, now() - m.start);
+            }),
+          );
+        }
       }
     } catch {
       /* ignore */
@@ -360,6 +404,12 @@ let mouseY = -1;
 let mouseMoved = false;
 let points: [number, number, number][] = [];
 let sampler: ReturnType<typeof setInterval> | undefined;
+/** Scroll offset, viewport and page the buffered points were sampled under (a batch carries one of each). */
+let batchCtx: { vw: number; vh: number; path: string; scrollX: number; scrollY: number } | undefined;
+
+function pointCtx() {
+  return { vw: window.innerWidth, vh: window.innerHeight, path: currentPath(), scrollX: Math.round(window.scrollX), scrollY: Math.round(window.scrollY) };
+}
 
 export function setMouseSampleMs(ms: number) {
   if (sampler) clearInterval(sampler);
@@ -368,6 +418,13 @@ export function setMouseSampleMs(ms: number) {
     safe(() => {
       if (!mouseMoved || state.paused) return;
       mouseMoved = false;
+      // Points are viewport coordinates; the batch's scroll offset turns them into page positions.
+      // Start a new batch when the page scrolled, resized or navigated since the last sample, so
+      // earlier points are not shifted by a scroll that happened after them.
+      const ctx = pointCtx();
+      const b = batchCtx;
+      if (points.length && b && (b.scrollX !== ctx.scrollX || b.scrollY !== ctx.scrollY || b.vw !== ctx.vw || b.vh !== ctx.vh || b.path !== ctx.path)) flushPoints();
+      if (!points.length) batchCtx = ctx;
       // NOTE: first tuple item is wall clock (Date.now()); the host converts it to session time.
       points.push([now(), mouseX, mouseY]);
     }),
@@ -378,8 +435,165 @@ export function setMouseSampleMs(ms: number) {
 export function flushPoints() {
   if (!points.length) return;
   const batch = points;
+  const ctx = batchCtx ?? pointCtx();
   points = [];
-  emit('mouse', { points: batch, vw: window.innerWidth, vh: window.innerHeight, path: currentPath(), scrollX: Math.round(window.scrollX), scrollY: Math.round(window.scrollY) });
+  batchCtx = undefined;
+  emit('mouse', { points: batch, vw: ctx.vw, vh: ctx.vh, path: ctx.path, scrollX: ctx.scrollX, scrollY: ctx.scrollY });
+}
+
+// ── Watched selectors + hover dwell ─────────────────────────────────────────
+// The host may send CSS selectors it wants click / hover events tagged with ('watch'). Hover: an
+// `app.hover` event when the pointer has stayed on the same element for HOVER_MS (the innermost
+// element), or inside an element matching a watched selector for that entry's hoverMs (a "region":
+// moving between its children does not restart the dwell). The mousemove listener only stores the
+// event target; everything else runs on a 100 ms timer and only while a dwell is pending — no
+// layout is read until an event is actually emitted (describe()).
+const HOVER_MS = 400;
+const HOVER_TICK_MS = 100;
+/** The same element is not reported again within this time. */
+const HOVER_REPEAT_MS = 5000;
+const HOVER_PER_MINUTE = 30;
+const MAX_WATCH = 80;
+
+interface WatchEntry {
+  selector: string;
+  hoverMs: number;
+}
+let watchList: WatchEntry[] = [];
+/** Distinct selectors of the watch list (for tagging). */
+let watchSelectors: string[] = [];
+
+export function setWatch(entries: unknown) {
+  const next: WatchEntry[] = [];
+  const probeEl = document.documentElement;
+  if (Array.isArray(entries)) {
+    for (const e of entries) {
+      if (next.length >= MAX_WATCH) break;
+      const selector = typeof e?.selector === 'string' ? e.selector.trim() : '';
+      if (!selector || selector.length > 500) continue;
+      try {
+        probeEl.matches(selector); // throws on an invalid selector: skip it for good
+      } catch {
+        continue;
+      }
+      const ms = Number(e.hoverMs);
+      next.push({ selector, hoverMs: ms > 0 ? Math.max(100, Math.min(60_000, Math.round(ms))) : 0 });
+    }
+  }
+  watchList = next;
+  watchSelectors = Array.from(new Set(next.map((w) => w.selector)));
+  hoverRegions = [];
+  hoverDirty = true;
+}
+
+function closestSafe(el: Element, selector: string): Element | null {
+  try {
+    return el.closest(selector);
+  } catch {
+    return null;
+  }
+}
+
+function watchedBy(el: Element): string[] {
+  const out: string[] = [];
+  for (const sel of watchSelectors) if (closestSafe(el, sel)) out.push(sel);
+  return out;
+}
+
+interface Dwell {
+  el: Element;
+  since: number;
+  fired: boolean;
+}
+/** Innermost element under the pointer (set by mousemove; null = pointer outside the page). */
+let hoverTarget: Element | null = null;
+let hoverDirty = false;
+let hoverInner: Dwell | null = null;
+/** One dwell per watch entry with hoverMs (same index as hoverEntries()). */
+let hoverRegions: (Dwell | null)[] = [];
+let hoverTimer: ReturnType<typeof setInterval> | undefined;
+const hoverReported = new WeakMap<Element, number>();
+let hoverWindowStart = 0;
+let hoverWindowCount = [0, 0]; // [innermost, region]
+
+function hoverBudget(kind: 0 | 1, t: number): boolean {
+  if (t - hoverWindowStart >= 60_000) {
+    hoverWindowStart = t;
+    hoverWindowCount = [0, 0];
+  }
+  if (hoverWindowCount[kind] >= HOVER_PER_MINUTE) return false;
+  hoverWindowCount[kind]++;
+  return true;
+}
+
+function emitHover(d: Dwell, t: number, region: boolean) {
+  d.fired = true;
+  if (!d.el.isConnected) return;
+  // An element reported a moment ago (pointer wandering in and out) is not reported again — unless a
+  // watched region is due, which is reported at most once per stay anyway.
+  if (!region) {
+    const last = hoverReported.get(d.el);
+    if (last && t - last < HOVER_REPEAT_MS) return;
+  }
+  if (!hoverBudget(region ? 1 : 0, t)) return;
+  hoverReported.set(d.el, t);
+  emit('app.hover', {
+    el: describe(d.el), // no text from masked regions, never a field value (see describe.ts)
+    dwellMs: Math.round(t - d.since),
+    x: mouseX,
+    y: mouseY,
+    vw: window.innerWidth,
+    vh: window.innerHeight,
+    path: currentPath(),
+    ...(watchList.length ? { watch: watchedBy(d.el) } : {}),
+    ...(region ? { region: true } : {}),
+  });
+}
+
+function hoverTick() {
+  if (state.paused) return;
+  const t = now();
+  if (hoverDirty) {
+    hoverDirty = false;
+    const el = hoverTarget && hoverTarget.isConnected ? hoverTarget : null;
+    if (!el || el === document.documentElement || el === document.body) {
+      hoverInner = null;
+      hoverRegions = [];
+    } else {
+      if (hoverInner?.el !== el) hoverInner = { el, since: t, fired: false };
+      for (let i = 0; i < watchList.length; i++) {
+        const w = watchList[i];
+        if (!w.hoverMs) continue;
+        const region = closestSafe(el, w.selector);
+        if (!region) hoverRegions[i] = null;
+        else if (hoverRegions[i]?.el !== region) hoverRegions[i] = { el: region, since: t, fired: false };
+      }
+    }
+  }
+  if (document.visibilityState !== 'visible') return;
+  if (hoverInner && !hoverInner.fired && t - hoverInner.since >= HOVER_MS) emitHover(hoverInner, t, false);
+  for (let i = 0; i < hoverRegions.length; i++) {
+    const d = hoverRegions[i];
+    if (d && !d.fired && t - d.since >= watchList[i].hoverMs) emitHover(d, t, true);
+  }
+}
+
+function installHover() {
+  on(document, 'mousemove', (e: MouseEvent) => {
+    const t = e.target;
+    if (t !== hoverTarget) {
+      hoverTarget = t instanceof Element ? t : null;
+      hoverDirty = true;
+    }
+  });
+  // Pointer left the page (or the frame): every dwell ends.
+  on(document, 'mouseout', (e: MouseEvent) => {
+    if (!e.relatedTarget) {
+      hoverTarget = null;
+      hoverDirty = true;
+    }
+  });
+  hoverTimer ??= setInterval(safe(hoverTick), HOVER_TICK_MS);
 }
 
 // ── White screen (the app tore down its UI, e.g. an unhandled React render error) ──
@@ -387,6 +601,7 @@ let hadContent = false;
 let blankSince = 0;
 let blankReported = false;
 let blankCheckedAt = -1;
+let blankCheckNotBefore = 0;
 
 function visibleArea(el: Element): number {
   const r = el.getBoundingClientRect();
@@ -409,8 +624,13 @@ function pageIsBlank(): boolean {
 export function checkBlank(force = false) {
   if (state.paused || document.visibilityState !== 'visible') return;
   if (!force && mutationCount === blankCheckedAt && !blankSince) return; // nothing changed since the last check
+  const t0 = performance.now();
+  // Reading the page's visible text forces layout. On a large, constantly changing page that is
+  // slow, so back off in proportion to what the last check cost (keeps it under ~2% of the time).
+  if (!force && !blankSince && t0 < blankCheckNotBefore) return;
   blankCheckedAt = mutationCount;
   const blank = pageIsBlank();
+  blankCheckNotBefore = t0 + Math.min(15_000, (performance.now() - t0) * 50);
   const t = now();
   if (!blank) {
     hadContent = true;
@@ -447,6 +667,7 @@ export function installCapture() {
     mouseMoved = true;
   });
   on(window, 'resize', () => sendScrollState());
+  safe(installHover)();
   setMouseSampleMs(50);
   navigated('load');
 }

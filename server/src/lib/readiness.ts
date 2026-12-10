@@ -27,7 +27,7 @@ export async function probeAppPath(appId: string, path: string): Promise<ProbeRe
 
 async function voiceStatus(): Promise<{ ok: boolean; detail?: string }> {
   const selfHosted = !/^https:\/\/api\.openai\.com\//.test(config.realtimeBaseUrl + '/');
-  if (!selfHosted) return config.openaiKey ? { ok: true } : { ok: false, detail: 'No OpenAI API key is configured on the server (OPENAI_API_KEY), and no self-hosted realtime server is set (REALTIME_BASE_URL).' };
+  if (!selfHosted) return config.realtimeKey ? { ok: true } : { ok: false, detail: 'No OpenAI API key is configured on the server (OPENAI_API_KEY), and no self-hosted realtime server is set (REALTIME_BASE_URL).' };
   const health = config.realtimeBaseUrl.replace(/\/v1$/, '') + '/health';
   try {
     const r = await fetch(health, { signal: AbortSignal.timeout(3000) });

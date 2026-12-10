@@ -4,7 +4,7 @@
 // Contract: docs/API.md "Probe ↔ wrapper bridge", ProbeToHost/HostToProbe in shared types.
 import type { HostToProbe } from '@thinkaloud/shared';
 import { embedded, emit, flush, onHostMessage, post, state } from './bridge.ts';
-import { checkBlank, flushPoints, installCapture, scrollState, setMouseSampleMs } from './capture.ts';
+import { checkBlank, flushPoints, installCapture, scrollState, setMouseSampleMs, setWatch } from './capture.ts';
 import { resnapshot, startRecording, stopRecording, flushRrweb } from './recorder.ts';
 import { collapse, currentPath, now, safe, sanitize } from './util.ts';
 
@@ -48,6 +48,8 @@ function hostNavigate(path: string) {
   } catch {
     return;
   }
+  // http(s) only: a `javascript:` (or data:/blob:) target would run script inside the app's origin.
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
   if (url.origin !== window.location.origin) {
     window.location.assign(url.href);
     return;
@@ -86,8 +88,16 @@ function handleHost(msg: HostToProbe) {
     case 'navigate':
       hostNavigate(msg.path);
       break;
+    case 'watch':
+      setWatch(msg.selectors);
+      break;
     case 'dom_query':
       post({ type: 'dom_query_result', requestId: msg.requestId, matched: safe(domQuery)(msg.selector, msg.text) ?? false });
+      break;
+    case 'focus':
+      // Keyboard focus for the page (arrow keys / Page Down scroll without a click first). A field the
+      // participant is typing in keeps it: window.focus() does not move focus inside the document.
+      window.focus();
       break;
     case 'pause':
       flushAll();
@@ -209,7 +219,10 @@ function init() {
     }),
     1000,
   );
+  // Page going away or into the background: hand over what is buffered now. Timers are throttled or
+  // frozen in hidden tabs, and nothing runs after pagehide.
   window.addEventListener('pagehide', safe(flushAll));
+  document.addEventListener('visibilitychange', safe(() => document.visibilityState === 'hidden' && flushAll()));
 }
 
 try {

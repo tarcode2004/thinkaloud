@@ -10,7 +10,13 @@ import {
   DEFAULT_CONSENT,
   DEFAULT_INTRO,
   DEFAULT_MODERATION,
+  HOVER_MAX_MS,
+  MAX_OBSERVATIONS,
+  MAX_OBSERVATION_RULES,
+  OBSERVATION_PATTERN_MAX,
   REALTIME_VOICES,
+  observationPatternProblem,
+  type ObservationItem,
   type Protocol,
   type Question,
   type Step,
@@ -122,6 +128,59 @@ const SuccessRulesSchema = z
     return p.success ? [p.data] : [];
   }));
 
+// ── observation checklist ────────────────────────────────────────────────────
+
+const obsPattern = z
+  .string()
+  .min(1)
+  .max(OBSERVATION_PATTERN_MAX)
+  .superRefine((p, ctx) => {
+    const problem = observationPatternProblem(p);
+    if (problem) ctx.addIssue({ code: 'custom', message: problem });
+  });
+
+/** A CSS selector we can at least hand to the app: no markup, braces or line breaks (the app's own engine does the real parsing). */
+const cssSelector = (required: boolean) =>
+  z
+    .string()
+    .trim()
+    .min(required ? 1 : 0)
+    .max(500)
+    .refine((s) => !/[<{}\n\r]/.test(s), 'Not a CSS selector');
+
+export const ObservationRuleSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('url_matches'), pattern: obsPattern }),
+  z.object({ type: z.literal('said_matches'), pattern: obsPattern }),
+  z.object({ type: z.literal('element_visible'), selector: cssSelector(true) }),
+  z.object({ type: z.literal('text_visible'), text: z.string().trim().min(1).max(500) }),
+  z
+    .object({ type: z.literal('click_matches'), selector: cssSelector(false).optional(), text: z.string().max(500).optional() })
+    .refine((r) => Boolean(r.selector || r.text), 'click_matches needs a selector or text'),
+  z
+    .object({
+      type: z.literal('hover_matches'),
+      selector: cssSelector(false).optional(),
+      text: z.string().max(500).optional(),
+      minMs: num((n) => n.int().min(100).max(HOVER_MAX_MS)).optional(),
+    })
+    .refine((r) => Boolean(r.selector || r.text), 'hover_matches needs a selector or text'),
+  z.object({ type: z.literal('custom_event'), name: z.string().trim().min(1).max(200) }),
+]);
+
+/**
+ * Unlike success rules (where a bad rule is dropped), a bad observation rule fails the save: a rule
+ * that silently disappeared would look like "nobody did this" in the results.
+ */
+export const ObservationItemSchema = z.object({
+  id: z.string().max(100).default(''),
+  label: text(200).default(''),
+  description: text(2000).optional(),
+  steps: z.array(z.string().max(100)).max(200).optional(),
+  rules: z.array(ObservationRuleSchema).max(MAX_OBSERVATION_RULES).default([]),
+});
+
+const RequirementsSchema = z.object({ desktopOnly: bool().optional() });
+
 // ── steps ────────────────────────────────────────────────────────────────────
 
 const base = {
@@ -135,6 +194,7 @@ export const InstructionStepSchema = z.object({
   script: text().default(''),
   showApp: bool().optional(),
   exploreSeconds: num((n) => n.min(0).max(3600)).optional(),
+  endWhenClosed: cssSelector(true).optional(),
   startPath: text(2000).optional(),
 });
 
@@ -223,6 +283,8 @@ export const ModerationSchema = z.object({
   tone: text(1000).catch(M.tone).default(M.tone),
   customRules: strList(50).catch(() => []).default(() => []),
   allowTextFallback: bool().catch(M.allowTextFallback).default(M.allowTextFallback),
+  // Optional (absent = true): ask "How do you feel that went?" when the participant says they are done with a task.
+  taskWrapUp: bool().optional().catch(undefined),
 });
 
 const C = DEFAULT_CONSENT;
@@ -242,11 +304,27 @@ const ProtocolObject = z.object({
   productContext: text().default(''),
   intro: text().default(DEFAULT_INTRO),
   closing: text().default(DEFAULT_CLOSING),
+  moderatedIntro: text().optional(),
   moderation: ModerationSchema.default(() => ModerationSchema.parse({})),
   consent: ConsentSchema.default(() => ConsentSchema.parse({})),
   steps: z.array(StepSchema).max(200).default([]),
   randomizeTasks: bool().default(false),
   estimatedMinutes: num((n) => n.min(1).max(600)).catch(15).default(15),
+  observations: z
+    .array(ObservationItemSchema)
+    .max(MAX_OBSERVATIONS)
+    .superRefine((items, ctx) => {
+      // Explicit ids must be unique (missing ids are generated in normalizeProtocol).
+      const seen = new Set<string>();
+      items.forEach((it, i) => {
+        const id = it.id.trim();
+        if (!id) return;
+        if (seen.has(id)) ctx.addIssue({ code: 'custom', message: `Duplicate observation id "${id}"`, path: [i, 'id'] });
+        seen.add(id);
+      });
+    })
+    .optional(),
+  requirements: RequirementsSchema.optional(),
 });
 
 /** Validates/coerces anything protocol-shaped. Output is structurally a `Protocol` (ids may still be empty — use normalizeProtocol). */
@@ -343,9 +421,33 @@ export function normalizeProtocol(input: unknown): Protocol {
     }
   });
 
+  // Observation checklist: slug-safe unique ids, default labels; step scopes keep only steps that exist
+  // (step ids may just have been normalized: match the id as sent as well as its final form).
+  const obsIds = uniquifier();
+  const finalStepId = new Map<string, string>();
+  p.steps.forEach((s, i) => {
+    if (s.id) finalStepId.set(s.id, steps[i].id);
+    finalStepId.set(steps[i].id, steps[i].id);
+  });
+  const observations: ObservationItem[] | undefined = p.observations?.map((o, i) => {
+    const label = o.label.trim() || `Observation ${i + 1}`;
+    const scope = [...new Set((o.steps ?? []).map((id) => finalStepId.get(id)).filter((id): id is string => Boolean(id)))];
+    return {
+      id: obsIds(o.id || label.toLowerCase(), `obs_${i + 1}`),
+      label,
+      ...(o.description?.trim() ? { description: o.description.trim() } : {}),
+      ...(scope.length ? { steps: scope } : {}),
+      rules: o.rules,
+    };
+  });
+  // Only what is switched on is stored: a protocol without requirements stays exactly as before.
+  const requirements = p.requirements?.desktopOnly ? { desktopOnly: true } : undefined;
+
   // JSON round-trip drops undefined keys so the result is exactly what gets stored.
   return JSON.parse(JSON.stringify({
     ...p,
+    observations: observations?.length ? observations : undefined,
+    requirements,
     researchGoals: p.researchGoals.map((g) => g.trim()).filter(Boolean),
     moderation: { ...p.moderation, customRules: p.moderation.customRules.map((r) => r.trim()).filter(Boolean) },
     estimatedMinutes: Math.round(p.estimatedMinutes),

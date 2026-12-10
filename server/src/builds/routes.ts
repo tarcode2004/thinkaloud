@@ -263,5 +263,5 @@ buildsRouter.delete('/apps/:id', requireUser, async (req, res) => {
 
 buildsRouter.get('/apps/:id/snippet', requireUser, (req, res) => {
   assertChildAccess(req, 'apps', req.params.id as string);
-  res.json({ html: `<script src="${config.publicUrl}/probe.js" async></script>` });
+  res.json({ html: `<script src="${config.publicUrl}/probe.js" data-ta-origin="${config.corsOrigins.join(' ')}" async></script>` });
 });

@@ -5,12 +5,13 @@
 // - X-Frame-Options and CSP frame-ancestors from the app are dropped (the host sets its own).
 // - Location headers pointing at the internal address are rewritten to the public app URL.
 // - WebSocket upgrades are tunnelled.
+// - With network isolation the container has no published port: connections go through the egress
+//   gateway's ingress tunnel (builds/network.ts); runtime.ts hides the difference.
 import http from 'node:http';
-import net from 'node:net';
 import type { Duplex } from 'node:stream';
 import zlib from 'node:zlib';
 import type { Request, Response } from 'express';
-import { ensureRuntime, markUnreachable } from '../builds/runtime.ts';
+import { connectRuntime, ensureRuntime, markUnreachable, runtimeRequestOptions } from '../builds/runtime.ts';
 import { hostedAppBase } from './urls.ts';
 
 const HOP = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'proxy-connection']);
@@ -20,8 +21,20 @@ export interface ServerProxyOpts {
   inject: (html: string) => string;
   /** Path mode: the /a/<id> prefix stripped from the request, re-added to redirects; plus extra HTML (prefix stripper). */
   prefix?: string;
+  /** Cookie names that are not forwarded to the app (the app host's own cookie, the platform session). */
+  dropCookies?: string[];
   extraHead?: (html: string) => string;
   statusPage: (title: string, body: string, opts?: { spinner?: boolean; refresh?: boolean }) => string;
+}
+
+/** A Cookie header without the named cookies; undefined when nothing is left. */
+export function stripCookies(header: string | undefined, names: string[]): string | undefined {
+  if (!header) return undefined;
+  const kept = header
+    .split(';')
+    .map((c) => c.trim())
+    .filter((c) => c && !names.includes(c.split('=')[0].trim()));
+  return kept.length ? kept.join('; ') : undefined;
 }
 
 const isDocumentRequest = (req: Request) => {
@@ -84,6 +97,11 @@ export function proxyServerApp(appId: string, urlPath: string, search: string, r
   const port = rt.port;
   const headers: http.OutgoingHttpHeaders = {};
   for (const [k, v] of Object.entries(req.headers)) if (v !== undefined && !HOP.has(k) && k !== 'accept-encoding') headers[k] = v;
+  if (opts.dropCookies?.length && req.headers.cookie) {
+    const cookie = stripCookies(req.headers.cookie, opts.dropCookies);
+    if (cookie) headers.cookie = cookie;
+    else delete headers.cookie;
+  }
   const fwdFor = req.socket.remoteAddress || '';
   headers['x-forwarded-for'] = req.headers['x-forwarded-for'] ? `${req.headers['x-forwarded-for']}, ${fwdFor}` : fwdFor;
   headers['x-forwarded-host'] = req.headers['x-forwarded-host'] || req.headers.host || '';
@@ -95,7 +113,7 @@ export function proxyServerApp(appId: string, urlPath: string, search: string, r
     if (ae) headers['accept-encoding'] = ae;
   }
   const publicBase = hostedAppBase(appId);
-  const upstream = http.request({ host: '127.0.0.1', port, method: req.method, path: urlPath + search, headers }, (up) => {
+  const upstream = http.request({ ...runtimeRequestOptions(rt), method: req.method, path: urlPath + search, headers }, (up) => {
     const status = up.statusCode || 502;
     const ct = String(up.headers['content-type'] || '');
     const injectable = req.method === 'GET' && !flight && /^text\/html/i.test(ct) && status !== 204 && status !== 304;
@@ -162,21 +180,29 @@ export function proxyServerApp(appId: string, urlPath: string, search: string, r
 }
 
 /** Tunnel a WebSocket (or other Upgrade) request to the app's server. */
-export function upgradeServerApp(appId: string, req: http.IncomingMessage, socket: Duplex, head: Buffer, urlPath: string) {
+export function upgradeServerApp(appId: string, req: http.IncomingMessage, socket: Duplex, head: Buffer, urlPath: string, dropCookies: string[] = []) {
   const rt = ensureRuntime(appId);
   if (rt.state !== 'running' || !rt.port) {
     socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
     return;
   }
-  const conn = net.connect(rt.port, '127.0.0.1', () => {
+  const conn = connectRuntime(rt);
+  conn.once('connect', () => {
     const lines = [`${req.method} ${urlPath} HTTP/1.1`];
-    for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      let value: string | undefined = req.rawHeaders[i + 1];
+      if (dropCookies.length && req.rawHeaders[i].toLowerCase() === 'cookie') value = stripCookies(value, dropCookies);
+      if (value !== undefined) lines.push(`${req.rawHeaders[i]}: ${value}`);
+    }
     conn.write(lines.join('\r\n') + '\r\n\r\n');
     if (head.length) conn.write(head);
     socket.pipe(conn).pipe(socket);
   });
+  // Whichever side goes away takes the other with it (a half-closed tunnel would hold both sockets open).
   conn.on('error', () => socket.destroy());
   socket.on('error', () => conn.destroy());
+  conn.on('close', () => socket.destroy());
+  socket.on('close', () => conn.destroy());
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);

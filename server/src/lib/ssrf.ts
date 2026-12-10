@@ -3,6 +3,8 @@
 // proxied request (via a guarded DNS lookup, so DNS rebinding cannot swap in a private address).
 // ALLOW_PRIVATE_PROXY=1 disables the guard (local development against localhost apps).
 import dns from 'node:dns';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 
 export const privateProxyAllowed = () => process.env.ALLOW_PRIVATE_PROXY === '1';
@@ -94,3 +96,86 @@ export const guardedLookup: net.LookupFunction = (hostname, options, callback) =
     cb(null, list[0].address, list[0].family);
   });
 };
+
+export interface PublicFetchResult {
+  status: number;
+  contentType: string;
+  /** Body decoded as UTF-8, cut at maxBytes. */
+  text: string;
+  /** Final URL after redirects. */
+  url: string;
+}
+
+/**
+ * Server-side GET of a user-supplied URL (e.g. the protocol builder's app crawl). Every hop is
+ * checked: IP literals and internal names up front, hostnames at connect time (guardedLookup, so
+ * DNS rebinding cannot swap in a private address), and redirects are followed by hand and re-checked.
+ * The body is capped at maxBytes and the whole exchange at timeoutMs. `trusted` exempts hops the
+ * server itself vouches for (its own app host). Throws SsrfError for refused targets.
+ */
+export async function fetchPublicText(
+  raw: string,
+  opts: { timeoutMs?: number; maxBytes?: number; maxRedirects?: number; headers?: Record<string, string>; trusted?: (u: URL) => boolean } = {},
+): Promise<PublicFetchResult> {
+  const deadline = Date.now() + (opts.timeoutMs ?? 6000);
+  const maxBytes = opts.maxBytes ?? 1_000_000;
+  let url = raw;
+  for (let hop = 0; hop <= (opts.maxRedirects ?? 3); hop++) {
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      throw new SsrfError('Invalid URL');
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new SsrfError('Only http(s) URLs can be fetched');
+    const trusted = opts.trusted?.(u) ?? false;
+    if (!trusted && !privateProxyAllowed()) {
+      // IP literals never reach the DNS lookup, so they are checked here.
+      const host = u.hostname.replace(/^\[|\]$/g, '');
+      if (net.isIP(host) ? isPrivateAddress(host) : /(^|\.)(localhost|internal|local)$/i.test(host)) throw new SsrfError(`${host} is a private or internal address`);
+    }
+    const r = await getOnce(u, { trusted, headers: opts.headers, maxBytes, timeoutMs: Math.max(1, deadline - Date.now()) });
+    if ([301, 302, 303, 307, 308].includes(r.status) && r.location) {
+      try {
+        url = new URL(r.location, u).toString();
+      } catch {
+        throw new SsrfError('Invalid redirect');
+      }
+      continue;
+    }
+    return { status: r.status, contentType: r.contentType, text: r.text, url: u.toString() };
+  }
+  throw new SsrfError('Too many redirects');
+}
+
+function getOnce(u: URL, o: { trusted: boolean; headers?: Record<string, string>; maxBytes: number; timeoutMs: number }): Promise<{ status: number; contentType: string; location?: string; text: string }> {
+  return new Promise((resolve, reject) => {
+    const mod = u.protocol === 'https:' ? https : http;
+    const req = mod.request(u, { method: 'GET', headers: { ...o.headers, 'accept-encoding': 'identity' }, ...(o.trusted ? {} : { lookup: guardedLookup }) }, (res) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      const done = () => {
+        clearTimeout(timer);
+        const loc = res.headers.location;
+        resolve({ status: res.statusCode ?? 0, contentType: String(res.headers['content-type'] ?? ''), location: typeof loc === 'string' ? loc : undefined, text: Buffer.concat(chunks).subarray(0, o.maxBytes).toString('utf8') });
+      };
+      res.on('data', (c: Buffer) => {
+        chunks.push(c);
+        size += c.length;
+        if (size >= o.maxBytes) {
+          done();
+          req.destroy();
+        }
+      });
+      res.on('end', done);
+      res.on('error', reject);
+    });
+    // One timer for the whole exchange (connect, headers and body), not just socket inactivity.
+    const timer = setTimeout(() => req.destroy(new Error('timed out')), o.timeoutMs);
+    req.on('error', (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    req.end();
+  });
+}

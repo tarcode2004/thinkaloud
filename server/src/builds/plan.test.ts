@@ -4,7 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { diagnose, expoWebOutput, missingEnvHints, nextServerReasons, nodeMajorFromSpec, nodeServerFramework, pickNode, validateEnv } from './plan.ts';
-import { rewriteLocation, stripFrameAncestors } from '../apphost/serverProxy.ts';
+
+// serverProxy pulls in lib/paths.ts, which reads DATA_DIR on first load and refuses ./data under the
+// test runner; point it at a scratch directory before importing.
+process.env.DATA_DIR ||= fs.mkdtempSync(path.join(os.tmpdir(), 'ta-plan-data-'));
+const { rewriteLocation, stripFrameAncestors } = await import('../apphost/serverProxy.ts');
 
 function project(files: Record<string, string>): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-plan-'));

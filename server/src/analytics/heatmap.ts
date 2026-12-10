@@ -41,6 +41,15 @@ export const normPath = (p: unknown) => {
   return s.length > 1 ? s.replace(/\/+$/, '') : s;
 };
 
+// Event payloads come from the participant's browser: one malformed batch must not break the study's heatmap.
+const pos = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
+const validClick = (c: ClickData) => pos(c?.vw) && pos(c?.vh) && Number.isFinite(c.x) && Number.isFinite(c.y);
+/** The well-formed [t, x, y] triples of a mouse/gaze batch. */
+export function validPoints(points: unknown): [number, number, number][] {
+  if (!Array.isArray(points)) return [];
+  return points.filter((p): p is [number, number, number] => Array.isArray(p) && p.length >= 3 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Number.isFinite(p[2]));
+}
+
 function clickMatchesRule(el: ClickData['el'] | undefined, rules: SuccessRule[] | undefined): boolean | null {
   const cr = (rules ?? []).filter((r): r is Extract<SuccessRule, { type: 'click_matches' }> => r.type === 'click_matches');
   if (!cr.length) return null;
@@ -118,7 +127,7 @@ export function computeHeatmap(
       const p = normPath(c.path);
       pathCounts.set(p, (pathCounts.get(p) ?? 0) + 1);
       if (wantPath && p !== wantPath) continue;
-      if (!c.vw || !c.vh) continue;
+      if (!validClick(c)) continue;
       vws.push(c.vw);
       vhs.push(c.vh);
       const t = Number(r.t);
@@ -136,17 +145,19 @@ export function computeHeatmap(
     } else {
       const b = d as unknown as PointBatchData;
       const p = normPath(b.path);
-      pathCounts.set(p, (pathCounts.get(p) ?? 0) + (b.points?.length ?? 0));
+      pathCounts.set(p, (pathCounts.get(p) ?? 0) + (Array.isArray(b.points) ? b.points.length : 0));
       if (wantPath && p !== wantPath) continue;
-      if (!b.vw || !b.vh) continue;
+      if (!pos(b.vw) || !pos(b.vh)) continue;
+      const pts = validPoints(b.points);
       vws.push(b.vw);
       vhs.push(b.vh);
-      for (const pt of b.points ?? []) {
-        const [t, x, y] = pt;
+      const sx = Number.isFinite(b.scrollX) ? (b.scrollX as number) : 0;
+      const sy = Number.isFinite(b.scrollY) ? (b.scrollY as number) : 0;
+      for (const [t, x, y] of pts) {
         if (x < 0 || y < 0 || x > b.vw || y > b.vh) continue;
-        points.push({ nx: x / b.vw, ny: y / b.vh, px: (x + (b.scrollX ?? 0)) / b.vw, py: (y + (b.scrollY ?? 0)) / b.vh, sessionId: sid, t });
+        points.push({ nx: x / b.vw, ny: y / b.vh, px: (x + sx) / b.vw, py: (y + sy) / b.vh, sessionId: sid, t });
       }
-      if (!firstSnapshot && replayOk(sid) && b.points?.length) firstSnapshot = { sessionId: sid, t: b.points[0][0], path: p };
+      if (!firstSnapshot && replayOk(sid) && pts.length) firstSnapshot = { sessionId: sid, t: pts[0][0], path: p };
     }
   }
 
@@ -164,7 +175,7 @@ export function computeHeatmap(
       const sid = String(r.session_id);
       const s = byId.get(sid)!;
       const c = json.parse<ClickData>(r.data, {} as ClickData);
-      if (!c.vw || !c.vh) continue;
+      if (!validClick(c)) continue;
       const res = results.get(sid)?.find((x) => x.stepId === q.stepId);
       firstClicks.push({
         sessionId: sid,
@@ -173,8 +184,8 @@ export function computeHeatmap(
         nx: c.x / c.vw,
         ny: c.y / c.vh,
         ms: r.start_t == null ? null : Number(r.t) - Number(r.start_t),
-        target: (c.el?.text || c.el?.ariaLabel || c.el?.selector || '?').slice(0, 80),
-        selector: c.el?.selector ?? '',
+        target: String(c.el?.text || c.el?.ariaLabel || c.el?.selector || '?').slice(0, 80),
+        selector: String(c.el?.selector ?? ''),
         path: normPath(c.path),
         outcome: res?.outcome ?? null,
         onTarget: clickMatchesRule(c.el, task?.successRules),
@@ -194,7 +205,12 @@ export function computeHeatmap(
     groups.set(k, g);
   }
 
-  const med = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : null);
+  const med = (xs: number[]) => {
+    if (!xs.length) return null;
+    const s = [...xs].sort((a, b) => a - b);
+    const m = s.length >> 1;
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  };
   const tasks: { stepId: string; title: string }[] = [];
   const seenT = new Set<string>();
   for (const v of variants)

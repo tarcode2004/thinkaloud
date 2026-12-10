@@ -1,22 +1,49 @@
-// Metered usage: one `voice_minutes` usage event per real (non-preview) session that used voice.
-// Voice time runs from the first realtime-token mint to the end of the session, rounded up to
-// whole minutes and capped. usage_events has UNIQUE(session_id, kind), so recording is idempotent.
+// Metered usage: `voice_minutes` usage events for real (non-preview) sessions that used voice.
+// Voice time runs from a realtime-token mint to the end of the session (or to the last activity, when
+// the idle sweep records it), rounded up to whole minutes and capped. Normally that is one event per
+// session. A session that mints a token again after its usage was recorded (a participant who comes
+// back after a long break) opens a new segment, which is recorded as a further event:
+// usage_events has UNIQUE(session_id, kind, segment), so recording a segment is idempotent.
 import { newId } from '@thinkaloud/shared';
-import { db } from '../db.ts';
-import { billingEnabled, billingSettings } from './config.ts';
+import { db, tx } from '../db.ts';
+import { billingEnabled, billingSettings, voiceMinutes } from './config.ts';
 import { getAccount, VOICE_MINUTES } from './account.ts';
+
+export { voiceMinutes };
 
 const MINUTE = 60_000;
 
-/** Pure: billable whole minutes for a voice session. Any voice use bills at least one minute. */
-export function voiceMinutes(voiceStartedAt: number, endedAt: number, maxMinutes = billingSettings().maxSessionMinutes): number {
-  const ms = Math.max(0, endedAt - voiceStartedAt);
-  return Math.min(Math.max(1, Math.ceil(ms / MINUTE)), Math.max(1, maxMinutes));
+/**
+ * Called on every realtime-token mint. The first one starts the metered time. A mint after the
+ * current segment's usage was recorded starts a new segment at `now` (the idle gap is not billed),
+ * so voice used after the idle sweep is never free.
+ */
+export function markVoiceStarted(sessionId: string, now = Date.now()) {
+  tx(() => {
+    const recorded = db
+      .prepare(
+        `SELECT 1 FROM sessions s JOIN usage_events u ON u.session_id = s.id AND u.kind = ? AND u.segment = s.voice_segment
+         WHERE s.id = ? AND s.voice_started_at IS NOT NULL`,
+      )
+      .get(VOICE_MINUTES, sessionId);
+    if (recorded) db.prepare('UPDATE sessions SET voice_segment = voice_segment + 1, voice_started_at = ?, voice_last_seen_at = ? WHERE id = ?').run(now, now, sessionId);
+    else db.prepare('UPDATE sessions SET voice_started_at = COALESCE(voice_started_at, ?), voice_last_seen_at = ? WHERE id = ?').run(now, now, sessionId);
+  });
 }
 
-/** Called on every realtime-token mint; only the first one sets the start. */
-export function markVoiceStarted(sessionId: string, now = Date.now()) {
-  db.prepare('UPDATE sessions SET voice_started_at = COALESCE(voice_started_at, ?), voice_last_seen_at = ? WHERE id = ?').run(now, now, sessionId);
+/**
+ * Voice is running and not yet billed: the session has started voice and its current segment has no
+ * usage row. A token mint in this state is a reconnect of a conversation in progress.
+ */
+export function voiceSegmentOpen(sessionId: string): boolean {
+  return Boolean(
+    db
+      .prepare(
+        `SELECT 1 FROM sessions s WHERE s.id = ? AND s.voice_started_at IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM usage_events u WHERE u.session_id = s.id AND u.kind = ? AND u.segment = s.voice_segment)`,
+      )
+      .get(sessionId, VOICE_MINUTES),
+  );
 }
 
 /** Participant activity after voice started (server clock, so client clock skew can't shorten a session). */
@@ -30,6 +57,7 @@ interface SessionUsageRow {
   status: string;
   voice_started_at: number | null;
   voice_last_seen_at: number | null;
+  voice_segment: number;
   ended_at: number | null;
   owner_id: string;
 }
@@ -37,15 +65,15 @@ interface SessionUsageRow {
 const sessionRow = (sessionId: string) =>
   db
     .prepare(
-      `SELECT s.id, s.preview, s.status, s.voice_started_at, s.voice_last_seen_at, s.ended_at, st.owner_id
+      `SELECT s.id, s.preview, s.status, s.voice_started_at, s.voice_last_seen_at, s.voice_segment, s.ended_at, st.owner_id
        FROM sessions s JOIN studies st ON st.id = s.study_id WHERE s.id = ?`,
     )
     .get(sessionId) as SessionUsageRow | undefined;
 
 /**
- * Record the session's voice minutes once. `end` defaults to the session's ended_at (or now).
- * Returns the minutes recorded, or null when nothing is billable (billing off, preview, no voice,
- * or already recorded).
+ * Record the voice minutes of the session's current segment once. `end` defaults to the session's
+ * ended_at (or now). Returns the minutes recorded, or null when nothing is billable (billing off,
+ * preview, no voice, or this segment is already recorded).
  */
 export function recordSessionUsage(sessionId: string, opts: { end?: number; now?: number } = {}): number | null {
   if (!billingEnabled()) return null;
@@ -59,9 +87,9 @@ export function recordSessionUsage(sessionId: string, opts: { end?: number; now?
   const skipped = acc?.status === 'trialing' ? 'trial' : !acc?.stripe_customer_id ? 'no_customer' : null;
   const r = db
     .prepare(
-      `INSERT OR IGNORE INTO usage_events (id, user_id, session_id, kind, quantity, at, skipped) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO usage_events (id, user_id, session_id, kind, quantity, at, skipped, segment) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(newId('use'), s.owner_id, s.id, VOICE_MINUTES, minutes, end, skipped);
+    .run(newId('use'), s.owner_id, s.id, VOICE_MINUTES, minutes, end, skipped, s.voice_segment);
   return Number(r.changes) ? minutes : null;
 }
 
@@ -77,7 +105,7 @@ export function sweepUnbilledSessions(now = Date.now()): number {
     .prepare(
       `SELECT s.id, s.status, s.ended_at, s.voice_started_at, s.voice_last_seen_at FROM sessions s
        WHERE s.preview = 0 AND s.voice_started_at IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM usage_events u WHERE u.session_id = s.id AND u.kind = ?)
+         AND NOT EXISTS (SELECT 1 FROM usage_events u WHERE u.session_id = s.id AND u.kind = ? AND u.segment = s.voice_segment)
          AND (s.status IN ('completed', 'abandoned', 'withdrawn') OR COALESCE(s.voice_last_seen_at, s.voice_started_at) < ?)
        LIMIT 500`,
     )

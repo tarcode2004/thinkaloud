@@ -52,19 +52,22 @@ function originOf(url: string) {
   }
 }
 
-/** Fixed-window in-memory rate limiter keyed by client IP. */
-export function rateLimit({ windowMs, max }: { windowMs: number; max: number }) {
+/**
+ * Fixed-window in-memory rate limiter. Keyed by client IP unless `key` returns something else
+ * (e.g. the signed-in user id for endpoints that spend the server's AI budget).
+ */
+export function rateLimit({ windowMs, max, key, message }: { windowMs: number; max: number; key?: (req: Request) => string | undefined; message?: string }) {
   const hits = new Map<string, { n: number; reset: number }>();
   return (req: Request, _res: Response, next: NextFunction) => {
-    const key = req.ip || 'unknown';
+    const k = key?.(req) || req.ip || 'unknown';
     const now = Date.now();
-    const h = hits.get(key);
+    const h = hits.get(k);
     if (!h || h.reset < now) {
-      hits.set(key, { n: 1, reset: now + windowMs });
-      if (hits.size > 10_000) for (const [k, v] of hits) if (v.reset < now) hits.delete(k);
+      hits.set(k, { n: 1, reset: now + windowMs });
+      if (hits.size > 10_000) for (const [k2, v] of hits) if (v.reset < now) hits.delete(k2);
       return next();
     }
-    if (++h.n > max) return next(new HttpError(429, 'Too many attempts. Try again in a few minutes.'));
+    if (++h.n > max) return next(new HttpError(429, message ?? 'Too many attempts. Try again in a few minutes.'));
     next();
   };
 }

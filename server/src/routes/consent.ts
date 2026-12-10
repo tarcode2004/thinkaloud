@@ -188,7 +188,10 @@ export function sendConsentDocument(res: Response, studyId: string, form: Consen
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
   res.setHeader('Cache-Control', 'private, max-age=60');
-  fs.createReadStream(file).pipe(res);
+  // An unhandled stream 'error' (file removed between the check and the read) would take the process down.
+  fs.createReadStream(file)
+    .on('error', () => (res.headersSent ? res.destroy() : res.status(404).end()))
+    .pipe(res);
 }
 
 consentRouter.get('/studies/:id/consent/document', (req, res) => {
@@ -342,8 +345,11 @@ consentRouter.post('/studies/:id/consent/check', async (req, res) => {
       result.aiError = e instanceof Error ? e.message : String(e);
     }
   }
-  // Remember the latest check on the stored form (does not change its hash or version).
-  db.prepare('UPDATE studies SET consent_form = ? WHERE id = ?').run(json.str({ ...saved, lastCheck: result }), studyId);
+  // Remember the latest check on the stored form (does not change its hash or version). The AI review
+  // can take a while: re-read the form so a save made in the meantime is not overwritten with the
+  // copy loaded before the await.
+  const latest = loadConsentForm(studyId);
+  db.prepare('UPDATE studies SET consent_form = ? WHERE id = ?').run(json.str({ ...latest, lastCheck: result }), studyId);
   res.json(result);
 });
 

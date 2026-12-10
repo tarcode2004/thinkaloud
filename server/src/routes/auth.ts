@@ -8,15 +8,16 @@ import { googleConfig, verifyGoogleIdToken } from '../lib/google.ts';
 
 export const authRouter = Router();
 
-const Signup = z.object({ email: z.string().email().max(200), password: z.string().min(8).max(200), name: z.string().min(1).max(100) });
-const Login = z.object({ email: z.string().email(), password: z.string().min(1) });
+const Signup = z.object({ email: z.string().email().max(200), password: z.string().min(8).max(200), name: z.string().trim().min(1).max(100) });
+// Same caps as sign-up: the password is fed to scrypt before the account is even looked up.
+const Login = z.object({ email: z.string().email().max(200), password: z.string().min(1).max(200) });
 const GoogleLogin = z.object({ credential: z.string().min(20).max(4096) });
 
 authRouter.post('/signup', (req, res) => {
   const body = parse(Signup, req.body);
   const exists = db.prepare('SELECT 1 FROM users WHERE email = ?').get(body.email);
   if (exists) throw new HttpError(409, 'An account with this email already exists');
-  const user = { id: newId('usr'), email: body.email.toLowerCase(), name: body.name.trim(), createdAt: Date.now() };
+  const user = { id: newId('usr'), email: body.email.toLowerCase(), name: body.name, createdAt: Date.now(), avatarUrl: null };
   db.prepare('INSERT INTO users (id, email, name, password_hash, created_at) VALUES (?, ?, ?, ?, ?)').run(
     user.id, user.email, user.name, hashPassword(body.password), user.createdAt,
   );
@@ -60,9 +61,10 @@ authRouter.post('/google', async (req, res) => {
       // different Google id is never re-linked: that would hand it to whoever holds the new Google account.
       if (byEmail.google_sub) throw new HttpError(409, 'This email is already linked to a different Google account. Sign in with that account, or use your email and password.');
       userId = byEmail.id;
-      db.prepare('UPDATE users SET google_sub = ?, avatar_url = COALESCE(?, avatar_url) WHERE id = ?').run(g.sub, g.picture, userId);
-      // Password sign-up never verified the email, so someone else may have pre-registered it. Google just
-      // proved ownership: end every session opened before the link (the new one is created below).
+      // Password sign-up never verified the email, so someone else may have pre-registered it and still
+      // know the password. Google just proved ownership: drop the password (the account becomes
+      // Google-only, like a fresh Google sign-up) and end every session opened before the link.
+      db.prepare("UPDATE users SET google_sub = ?, avatar_url = COALESCE(?, avatar_url), password_hash = '' WHERE id = ?").run(g.sub, g.picture, userId);
       db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(userId);
     } else {
       userId = newId('usr');

@@ -1,4 +1,4 @@
-// Regression tests from the real CrossWeave session pilot-1 (tests/fixtures/real-sessions): turn-taking
+// Regression tests for problems seen in a pilot session: turn-taking
 // heuristics, noise filtering, "I don't know" answers and the moderator's neutrality rules.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,8 +17,10 @@ import {
   type TaskStep,
 } from '@thinkaloud/shared';
 
-const FIXTURE = path.resolve(import.meta.dirname, '../../../tests/fixtures/real-sessions/stacky-pilot-1.session.json');
-const real = JSON.parse(fs.readFileSync(FIXTURE, 'utf8')) as { protocol: Protocol; steps: Step[]; events: { kind: string; data: Record<string, unknown> }[] };
+// Session recordings are private and never in the repo: the rules are tested on the example protocol.
+const protocol = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../../../examples/stacky/protocol.json'), 'utf8')) as Protocol;
+protocol.moderation.customRules = ["If the participant asks what a feature means, reply: 'What do you think it means?'"];
+const real = { protocol, steps: protocol.steps as Step[] };
 
 test('fragments after "How do you feel that went?" count as unfinished; full sentences do not', () => {
   for (const t of ['The interfaces', 'cod', 'But--', 'I think the', 'It was okay, but', 'Well, um', 'So the search...']) assert.equal(isUnfinishedUtterance(t), true, t);
@@ -86,13 +88,6 @@ test('post-task questions after a skipped task accept "I didn\'t see that"; a qu
   const twice = buildBrief({ ...base, taskEndedAs: 'abandoned', timesAsked: 2 });
   assert.equal(twice.say_verbatim, undefined);
   assert.match(twice.your_job, /already asked this question twice — do NOT ask it again/);
-});
-
-test('the real session shows the regressions these rules address', () => {
-  const said = real.events.filter((e) => e.kind === 'transcript.moderator').map((e) => String(e.data.text));
-  assert.ok(said.includes("What would you do if I weren't here?"));
-  const err = real.events.find((e) => e.kind === 'moderator.tool' && e.data.ok === false);
-  assert.equal(err?.data.error, 'value must be 1 (yes) or 0 (no).');
 });
 
 test('isLikelyNoise: more words than anyone can say in the speech behind them is noise', () => {

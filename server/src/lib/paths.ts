@@ -3,6 +3,13 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const repoRoot = path.resolve(here, '../../..');
+
+// ./data is the live deployment's data directory on a host that also runs production. A test that
+// loads this module before setting DATA_DIR (e.g. via a static import chain) would open the real
+// database, so under the Node test runner an explicit DATA_DIR is mandatory.
+if (!process.env.DATA_DIR && (process.env.NODE_TEST_CONTEXT || process.execArgv.includes('--test'))) {
+  throw new Error('Tests must set DATA_DIR before importing server modules (refusing to use ./data).');
+}
 const root = path.resolve(repoRoot, process.env.DATA_DIR || './data');
 
 export const paths = {

@@ -163,6 +163,18 @@ export function loadMetricEvents(studyId: string): Map<string, SessionEvent[]> {
   return groupBy(rows.map(eventFromRow));
 }
 
+/** Events the observation checklist is computed from (checklist hits, step entries, hints and probes), per session. */
+export function loadObservationEvents(studyId: string): Map<string, SessionEvent[]> {
+  const rows = db
+    .prepare(
+      `SELECT e.* FROM events e JOIN sessions s ON s.id = e.session_id
+       WHERE s.study_id = ? AND (e.kind IN ('step.enter','task.assist','moderator.probe') OR (e.kind = 'observation' AND e.data LIKE '%"kind":"checklist"%'))
+       ORDER BY e.session_id, e.t, e.seq`,
+    )
+    .all(studyId) as Row[];
+  return groupBy(rows.map(eventFromRow));
+}
+
 export function loadSessionEvents(sessionId: string, opts: { excludePoints?: boolean } = {}): SessionEvent[] {
   const sql = opts.excludePoints
     ? "SELECT * FROM events WHERE session_id = ? AND kind NOT IN ('mouse','gaze') ORDER BY t, seq"

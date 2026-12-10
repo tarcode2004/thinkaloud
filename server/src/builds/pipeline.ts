@@ -13,7 +13,9 @@ import { paths } from '../lib/paths.ts';
 import { hostedAppUrl } from '../apphost/urls.ts';
 import { readMeta, uploadZipPath, writeMeta, type AppMeta } from './meta.ts';
 import { diagnose, frameworkLabel, isWorkspaceRoot, monorepoApps, workspaceDepsToBuild, EXPO_SINGLE_SCRIPT, expoApiRoutes, expoWebOutput, missingEnvHints, nextServerReasons, nodeServerFramework, pickNode, type PkgJson } from './plan.ts';
-import { ensureRuntime, startRuntimeAndWait, stopRuntime } from './runtime.ts';
+import { ensureSandbox, networkIsolation, sandboxEnv, sandboxRunArgs, type Sandbox } from './network.ts';
+import { dockerEnvArgs, ensureRuntime, startRuntimeAndWait, stopRuntime } from './runtime.ts';
+import { assertPublicUrl, SsrfError } from '../lib/ssrf.ts';
 
 const CONCURRENCY = Number(process.env.BUILD_CONCURRENCY || 2);
 const BUILD_TIMEOUT_MS = Number(process.env.BUILD_TIMEOUT_MS || 15 * 60 * 1000);
@@ -24,12 +26,43 @@ const BUILD_IMAGE = process.env.BUILD_IMAGE || '';
 const BUILD_MEMORY = process.env.BUILD_MEMORY || '8g';
 const BUILD_CPUS = process.env.BUILD_CPUS || '2';
 const OUTPUT_DIRS = ['dist', 'build', 'out', 'web-build', '_site', 'public', 'www'];
+/** Build output beyond this is dropped from build.log (the log is read whole by the API and by diagnose()). */
+const MAX_LOG_BYTES = Number(process.env.BUILD_LOG_MAX_MB || 20) * 1024 * 1024;
 
 class BuildError extends Error {}
 
 // ── Logging ─────────────────────────────────────────────────────────────────
 function log(appId: string, line: string) {
-  fs.appendFileSync(paths.appLog(appId), line.endsWith('\n') ? line : line + '\n');
+  try {
+    fs.appendFileSync(paths.appLog(appId), line.endsWith('\n') ? line : line + '\n');
+  } catch {
+    /* the app was deleted while its build was still winding down */
+  }
+}
+
+/** Sink for child-process output: appends to build.log up to MAX_LOG_BYTES, then says so once and drops the rest. */
+function logSink(appId: string): (b: Buffer) => void {
+  let written = 0;
+  let full = false;
+  try {
+    written = fs.statSync(paths.appLog(appId)).size;
+  } catch {
+    /* no log yet */
+  }
+  return (b) => {
+    if (full) return;
+    let chunk: Buffer | string = b;
+    if (written + b.length > MAX_LOG_BYTES) {
+      full = true;
+      chunk = Buffer.concat([b.subarray(0, Math.max(0, MAX_LOG_BYTES - written)), Buffer.from(`\n!! Build output exceeded ${Math.round(MAX_LOG_BYTES / 1024 / 1024)} MB; the rest is not logged\n`)]);
+    }
+    written += b.length;
+    try {
+      fs.appendFileSync(paths.appLog(appId), chunk);
+    } catch {
+      /* app deleted */
+    }
+  };
 }
 const step = (appId: string, msg: string) => log(appId, `\n▶ [${new Date().toISOString()}] ${msg}`);
 
@@ -400,32 +433,78 @@ interface Running {
 }
 const running = new Map<string, Running>();
 
-function runShell(appId: string, top: string, root: string, script: string, image: string, userEnv: Record<string, string> = {}): Promise<void> {
+/** Package caches are shared within one study only: a build is untrusted code and could poison a cache other researchers' builds read (HOME/.npmrc, corepack shims, the npm cache). */
+export const buildCacheDir = (cacheKey: string) => path.join(paths.root, 'build-cache', cacheKey.replace(/[^A-Za-z0-9_-]/g, '') || 'shared');
+
+/** `docker run` arguments for a build container (everything before the env arguments and the image). */
+export function buildRunArgs(o: { name: string; uid: string; top: string; cacheDir: string; rel: string; sandbox?: Pick<Sandbox, 'network' | 'gatewayIp'> }): string[] {
+  return [
+    'run', '--rm', '--name', o.name,
+    '--user', o.uid,
+    '--memory', BUILD_MEMORY, '--memory-swap', BUILD_MEMORY, '--cpus', BUILD_CPUS, '--pids-limit', '4096',
+    '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+    // Isolated network: public internet only, through the egress gateway (see network.ts).
+    ...(o.sandbox ? sandboxRunArgs(o.sandbox) : []),
+    '-v', `${o.top}:/workspace`, '-v', `${o.cacheDir}:/cache`,
+    '-w', o.rel ? `/workspace/${o.rel}` : '/workspace',
+    '-e', 'HOME=/cache/home', '-e', 'npm_config_cache=/cache/npm', '-e', 'COREPACK_HOME=/cache/corepack',
+    '-e', 'npm_config_store_dir=/cache/pnpm-store', '-e', 'BUN_INSTALL_CACHE_DIR=/cache/bun',
+  ];
+}
+
+/**
+ * The network a docker build runs on: the isolated sandbox, or undefined when isolation was
+ * switched off explicitly. Never falls back: if the sandbox cannot be set up, the build fails.
+ */
+async function buildSandbox(appId: string): Promise<Sandbox | undefined> {
+  if (config.buildMode !== 'docker') return undefined;
+  if (!networkIsolation()) {
+    log(appId, 'Network: unrestricted (BUILD_NETWORK_ISOLATION=off) — this build can reach services on the host and the local network');
+    return undefined;
+  }
+  try {
+    const sb = await ensureSandbox();
+    log(appId, `Network: isolated ("${sb.network}") — public internet only, through the egress gateway at ${sb.gatewayIp}; the host, private networks and cloud metadata are not reachable`);
+    return sb;
+  } catch (e) {
+    throw new BuildError(`Could not set up the isolated build network, so the build was not started: ${(e as Error).message} (The server admin can set BUILD_NETWORK_ISOLATION=off to build without network isolation.)`);
+  }
+}
+
+function runShell(appId: string, top: string, root: string, script: string, image: string, userEnv: Record<string, string> = {}, cacheKey = appId, sandbox?: Sandbox): Promise<void> {
   return new Promise((resolve, reject) => {
-    const cacheDir = path.join(paths.root, 'build-cache');
+    // This build's own queue entry: a newer build of the same app must not be mistaken for it.
+    const r = running.get(appId);
+    if (r?.cancelled) return reject(new BuildError('Build cancelled'));
+    const cacheDir = buildCacheDir(cacheKey);
     fs.mkdirSync(cacheDir, { recursive: true });
     let child;
     let containerName: string | undefined;
+    let cleanupEnv = () => {};
     if (config.buildMode === 'docker') {
-      containerName = `ta-build-${appId.replace(/[^a-z0-9]/gi, '')}-${Date.now().toString(36)}`;
+      const prefix = `ta-build-${appId.replace(/[^a-z0-9]/gi, '')}-`;
+      // A build container of this app that outlived its build (the server was restarted mid-build) still writes into the source tree.
+      const stale = spawnSync('docker', ['ps', '-aq', '--filter', `name=^/?${prefix}`], { encoding: 'utf8', timeout: 15_000 }).stdout?.split(/\s+/).filter(Boolean) ?? [];
+      if (stale.length) {
+        log(appId, `Removing ${stale.length} leftover build container(s) of this app`);
+        spawnSync('docker', ['rm', '-f', ...stale], { stdio: 'ignore', timeout: 30_000 });
+      }
+      containerName = `${prefix}${Date.now().toString(36)}`;
+      // Build defaults first, so the researcher's own values win (as `-e` flags they would override the env file).
+      const env = dockerEnvArgs({ ...buildEnv, ...(sandbox ? sandboxEnv(sandbox) : {}), ...userEnv });
+      cleanupEnv = env.cleanup;
       const rel = path.relative(top, root).split(path.sep).join('/');
       const uid = typeof process.getuid === 'function' ? `${process.getuid()}:${process.getgid!()}` : '1000:1000';
-      const args = [
-        'run', '--rm', '--name', containerName,
-        '--user', uid,
-        '--memory', BUILD_MEMORY, '--memory-swap', BUILD_MEMORY, '--cpus', BUILD_CPUS, '--pids-limit', '4096',
-        '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-        '-v', `${top}:/workspace`, '-v', `${cacheDir}:/cache`,
-        '-w', rel ? `/workspace/${rel}` : '/workspace',
-        '-e', 'HOME=/cache/home', '-e', 'npm_config_cache=/cache/npm', '-e', 'COREPACK_HOME=/cache/corepack',
-        '-e', 'npm_config_store_dir=/cache/pnpm-store', '-e', 'BUN_INSTALL_CACHE_DIR=/cache/bun',
-        ...Object.entries(buildEnv).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
-        // Researcher env: names only in argv (values come from the docker client's env, never logged).
-        ...Object.keys(userEnv).flatMap((k) => ['-e', k]),
-        image, 'bash', '-c', script,
-      ];
-      log(appId, `docker ${args.slice(0, -1).join(' ')} <script>`);
-      child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...userEnv } });
+      const args = buildRunArgs({ name: containerName, uid, top, cacheDir, rel, sandbox });
+      // Researcher env: via --env-file, never through the docker client's own environment (values are not logged).
+      const tail = [image, 'bash', '-c'];
+      log(appId, `docker ${[...args, ...env.logArgs, ...tail].join(' ')} <script>`);
+      try {
+        child = spawn('docker', [...args, ...env.args, ...tail, script], { stdio: ['ignore', 'pipe', 'pipe'] });
+      } catch (e) {
+        cleanupEnv();
+        throw e;
+      }
     } else {
       child = spawn('bash', ['-c', script], {
         cwd: root,
@@ -434,7 +513,7 @@ function runShell(appId: string, top: string, root: string, script: string, imag
         detached: true,
       });
     }
-    const onData = (b: Buffer) => fs.appendFileSync(paths.appLog(appId), b);
+    const onData = logSink(appId);
     child.stdout!.on('data', onData);
     child.stderr!.on('data', onData);
     const kill = () => {
@@ -451,15 +530,17 @@ function runShell(appId: string, top: string, root: string, script: string, imag
       log(appId, `!! Build timed out after ${Math.round(BUILD_TIMEOUT_MS / 60000)} minutes`);
       kill();
     }, BUILD_TIMEOUT_MS);
-    const r = running.get(appId);
     if (r) r.cancel = kill;
     child.on('error', (e) => {
       clearTimeout(timer);
+      cleanupEnv();
       reject(new BuildError(config.buildMode === 'docker' ? `Could not start docker: ${e.message}` : e.message));
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (running.get(appId)?.cancelled) return reject(new BuildError('Build cancelled'));
+      cleanupEnv();
+      if (r) r.cancel = () => {};
+      if (r?.cancelled) return reject(new BuildError('Build cancelled'));
       if (code === 0) resolve();
       else if (timedOut) reject(new BuildError(`Build timed out after ${Math.round(BUILD_TIMEOUT_MS / 60000)} minutes (BUILD_TIMEOUT_MS). Make the build lighter (see below) or ask the admin to raise the limit.`));
       else if (code === 137) reject(new BuildError('Build was killed (exit code 137): the build container ran out of memory'));
@@ -499,6 +580,24 @@ function findOutput(root: string, plan: Plan, override?: string): string {
   throw new BuildError(`Build finished but no index.html was found in ${candidates.join(', ')}`);
 }
 
+/**
+ * The build ran untrusted code with the source tree mounted, so it may have left symlinks behind:
+ * an output path like `dist/client` whose parent is a link to a host directory would publish that
+ * directory. Resolve the output and require it to really live inside the source tree.
+ */
+export function containedOutput(outDir: string, source: string): string {
+  let real: string;
+  let realSource: string;
+  try {
+    real = fs.realpathSync(outDir);
+    realSource = fs.realpathSync(source);
+  } catch {
+    throw new BuildError('Build output directory not found');
+  }
+  if (real !== realSource && !real.startsWith(realSource + path.sep)) throw new BuildError('Build output must be inside the project (it resolves outside through a symlink)');
+  return real;
+}
+
 /** Copy a directory, skipping symlinks (build output must not point outside). */
 function copyDir(src: string, dest: string) {
   fs.rmSync(dest, { recursive: true, force: true });
@@ -532,24 +631,69 @@ export function isSafeGitUrl(u: string): boolean {
   return gitSshAllowed() && SSH_GIT_RE.test(u) && !u.includes('..');
 }
 
+/**
+ * `git clone` arguments + environment for an untrusted URL. The clone runs on the host as the
+ * server's own user, so it must not pick up that user's git identity:
+ *  - credential helpers and ~/.gitconfig are ignored (a stored GitHub token, or an `insteadOf`
+ *    rewrite to SSH, would let any researcher clone the operator's private repositories);
+ *  - http redirects are not followed (a public URL could redirect the clone to an internal host).
+ */
+export function gitCloneCommand(url: string, dest: string, branch?: string): { args: string[]; env: NodeJS.ProcessEnv } {
+  const http = /^https?:\/\//i.test(url);
+  const args = [
+    '-c', 'protocol.file.allow=never', '-c', 'core.symlinks=false', '-c', 'credential.helper=',
+    ...(http ? ['-c', 'http.followRedirects=false'] : []),
+    'clone', '--depth', '1', '--single-branch', ...(branch ? ['--branch', branch] : []), '--', url, dest,
+  ];
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_LFS_SKIP_SMUDGE: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_ASKPASS: '',
+    SSH_ASKPASS: '',
+    GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new',
+  };
+  return { args, env };
+}
+
+/** Git URLs embed credentials as https://user:token@host/…: keep them out of the build log. */
+export const redactUrlCredentials = (u: string) => u.replace(/^(https?:\/\/)[^/@\s]+@/i, '$1***@');
+
 async function gitClone(appId: string, url: string, dest: string, branch?: string) {
   if (!isSafeGitUrl(url)) throw new BuildError(gitSshAllowed() ? 'Unsupported git URL. Use https://… or git@host:owner/repo.git' : 'Only http(s) git URLs are supported (SSH clones are disabled on this server; set GIT_ALLOW_SSH=1)');
   if (branch && !/^[\w./-]+$/.test(branch)) throw new BuildError('Invalid branch name');
-  const args = ['-c', 'protocol.file.allow=never', '-c', 'core.symlinks=false', 'clone', '--depth', '1', '--single-branch', ...(branch ? ['--branch', branch] : []), '--', url, dest];
-  log(appId, `$ git ${args.join(' ')}`);
+  if (/^https?:\/\//i.test(url)) {
+    // SSRF: the clone must not reach loopback / private / metadata addresses (ALLOW_PRIVATE_PROXY=1 lifts this for local development).
+    try {
+      await assertPublicUrl(url);
+    } catch (e) {
+      if (e instanceof SsrfError) throw new BuildError(`Cannot clone this repository: ${e.message}`);
+      throw e;
+    }
+  }
+  const r = running.get(appId);
+  if (r?.cancelled) throw new BuildError('Build cancelled');
+  const { args, env } = gitCloneCommand(url, dest, branch);
+  log(appId, `$ git ${args.map(redactUrlCredentials).join(' ')}`);
   await new Promise<void>((resolve, reject) => {
-    const child = spawn('git', args, {
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const onData = (b: Buffer) => fs.appendFileSync(paths.appLog(appId), b);
+    const child = spawn('git', args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const onData = logSink(appId);
     child.stdout.on('data', onData);
     child.stderr.on('data', onData);
     const timer = setTimeout(() => child.kill('SIGKILL'), 5 * 60 * 1000);
-    child.on('error', (e) => reject(new BuildError(`git failed: ${e.message}`)));
+    if (r) r.cancel = () => child.kill('SIGKILL');
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      reject(new BuildError(`git failed: ${e.message}`));
+    });
     child.on('close', (code) => {
       clearTimeout(timer);
-      code === 0 ? resolve() : reject(new BuildError(`git clone failed (exit code ${code}). Is the repository public (or, for SSH URLs, does this server's SSH key have access) and is the branch correct?`));
+      if (r) r.cancel = () => {};
+      if (r?.cancelled) return reject(new BuildError('Build cancelled'));
+      code === 0
+        ? resolve()
+        : reject(new BuildError(`git clone failed (exit code ${code}). Is the repository public (or, for SSH URLs, does this server's SSH key have access) and is the branch correct? Redirects are not followed: use the repository's final https:// URL.`));
     });
   });
   fs.rmSync(path.join(dest, '.git'), { recursive: true, force: true });
@@ -559,6 +703,7 @@ async function gitClone(appId: string, url: string, dest: string, branch?: strin
 async function runBuild(appId: string) {
   const row = db.prepare('SELECT * FROM apps WHERE id = ?').get(appId) as Record<string, unknown> | undefined;
   if (!row || row.source_kind === 'url') return;
+  const me = running.get(appId);
   const meta = readMeta(appId);
   fs.mkdirSync(paths.app(appId), { recursive: true });
   fs.writeFileSync(paths.appLog(appId), `ThinkAloud build ${appId} — ${new Date().toISOString()} — mode: ${config.buildMode}\n`);
@@ -614,18 +759,21 @@ async function runBuild(appId: string) {
       log(appId, `Node.js ${node.major} (${node.source})${BUILD_IMAGE ? ` — BUILD_IMAGE=${BUILD_IMAGE} overrides it` : ''}`);
       step(appId, `Installing dependencies and building (${config.buildMode === 'docker' ? `docker ${image}` : 'local'})`);
       const script = buildScript(plan, root, source, (s) => log(appId, s), meta);
-      await runShell(appId, source, root, script, image, userEnv);
+      const sandbox = await buildSandbox(appId);
+      await runShell(appId, source, root, script, image, userEnv, String(row.study_id || appId), sandbox);
+      if (me?.cancelled) throw new BuildError('Build cancelled');
       if (plan.start) {
         await publishServer(appId, plan, root, source, image, started);
         return;
       }
       outDir = findOutput(root, plan, meta.outputDir);
     }
+    if (me?.cancelled) throw new BuildError('Build cancelled'); // deleted or superseded while preparing
     writeMeta(appId, { server: undefined });
 
     step(appId, `Publishing ${path.relative(source, outDir) || '.'}/`);
     const dist = paths.appDist(appId);
-    copyDir(outDir, dist);
+    copyDir(containedOutput(outDir, source), dist);
     if (!hasIndex(dist)) throw new BuildError('Output has no index.html');
     const size = dirSize(dist);
     log(appId, `Published ${(size / 1024 / 1024).toFixed(2)} MB`);
@@ -637,6 +785,13 @@ async function runBuild(appId: string) {
     step(appId, `✓ Ready in ${Math.round((Date.now() - started) / 1000)}s → ${url}`);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    if (!db.prepare('SELECT 1 FROM apps WHERE id = ?').get(appId)) {
+      // Deleted while building: remove whatever the build wrote after the delete.
+      fs.rmSync(paths.app(appId), { recursive: true, force: true });
+      return;
+    }
+    // Cancelled because a rebuild was requested: that build owns the log and the status now.
+    if (me?.cancelled && pending.includes(appId)) return;
     log(appId, `\n✗ Build failed: ${msg}`);
     if (!(e instanceof BuildError) && e instanceof Error && e.stack) log(appId, e.stack);
     let full = '';
@@ -658,6 +813,8 @@ async function publishServer(appId: string, plan: Plan, root: string, source: st
     const distDir = (readMeta(appId).env || {}).NEXT_DIST_DIR || '.next';
     if (!fs.existsSync(path.join(root, distDir, 'BUILD_ID'))) throw new BuildError(`next build finished but ${distDir}/BUILD_ID is missing`);
   }
+  // Next's bundler cache (gigabytes) is only read by `next build`, and a rebuild starts from a fresh source tree.
+  if (plan.framework === 'next-server') fs.rmSync(path.join(root, (readMeta(appId).env || {}).NEXT_DIST_DIR || '.next', 'cache', 'webpack'), { recursive: true, force: true });
   const rel = path.relative(source, root).split(path.sep).join('/');
   writeMeta(appId, { server: { rel, start: plan.start!, image, framework: plan.framework } });
   fs.rmSync(paths.appDist(appId), { recursive: true, force: true });
@@ -673,14 +830,17 @@ async function publishServer(appId: string, plan: Plan, root: string, source: st
 const pending: string[] = [];
 
 function pump() {
-  while (running.size < CONCURRENCY && pending.length) {
-    const appId = pending.shift()!;
+  while (running.size < CONCURRENCY) {
+    // An app whose previous build is still being cancelled waits for it to finish: two builds of one app would share a source tree.
+    const i = pending.findIndex((id) => !running.has(id));
+    if (i < 0) break;
+    const appId = pending.splice(i, 1)[0];
     const r: Running = { cancel: () => {}, cancelled: false };
     running.set(appId, r);
     runBuild(appId)
       .catch((e) => console.error('[builds] unexpected', e))
       .finally(() => {
-        running.delete(appId);
+        if (running.get(appId) === r) running.delete(appId);
         pump();
       });
   }

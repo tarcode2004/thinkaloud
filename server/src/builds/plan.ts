@@ -185,6 +185,25 @@ export function validateEnv(env: Record<string, unknown>): Record<string, string
   return out;
 }
 
+/**
+ * How researcher env vars reach a container. They must never be placed in the docker CLI's own
+ * environment (`-e NAME` copies the value from there): names like LD_PRELOAD, DOCKER_HOST or
+ * DOCKER_CONFIG would then act on the docker client itself, on the host, outside the sandbox.
+ * Single-line values go into an --env-file (read literally, one NAME=value per line); values with
+ * line breaks cannot be written to one, so they are passed as `-e NAME=value` arguments.
+ */
+export function splitDockerEnv(env: Record<string, string>): { file: string; inline: string[] } {
+  let file = '';
+  const inline: string[] = [];
+  for (const [k, v] of Object.entries(env)) {
+    if (!ENV_KEY_RE.test(k)) continue; // defence in depth: stored names were validated on save
+    const s = String(v ?? '');
+    if (/[\r\n]/.test(s)) inline.push(`${k}=${s}`);
+    else file += `${k}=${s}\n`;
+  }
+  return { file, inline };
+}
+
 const PUBLIC_PREFIX = /\b((?:VITE|EXPO_PUBLIC|NEXT_PUBLIC|REACT_APP|PUBLIC|NUXT_PUBLIC)_[A-Z0-9_]+)\b/g;
 
 /** Public build-time env keys the project references (source + .env.example) that are not set anywhere. */
@@ -236,6 +255,8 @@ export function diagnose(log: string, ctx: { framework?: string; envMissing?: st
   if (/error TS\d+/.test(log)) add('TypeScript reported type errors. Set the build command to skip type checking (for Vite: "npx vite build"), or fix the errors.');
   if (/Missing script: "?build"?/.test(log)) add('package.json has no "build" script. Set a build command in Build settings.');
   if (/ENOSPC/.test(log)) add('The server ran out of disk space during the build.');
+  if (/ThinkAloud egress (?:proxy|gateway): |ENETUNREACH/.test(log) && /Network: isolated/.test(log))
+    add('The build tried to reach an address the build sandbox does not allow: only the public internet is reachable (http/https and proxy-aware tools), not private, local or host addresses, and not raw non-HTTP connections. Point the dependency at a public URL, or ask the server admin about BUILD_NETWORK_ISOLATION.');
   if (/ETIMEDOUT|ECONNRESET|EAI_AGAIN|getaddrinfo/.test(log)) add('A network request failed while installing packages. Try rebuilding; if it keeps failing, the registry or a git dependency may be unreachable.');
   if (/(window|document|localStorage|navigator) is not defined/.test(log)) add('Code touches window/document/localStorage while pages are pre-rendered on the server. Move that code into useEffect or guard it with typeof window !== "undefined".');
   if (/missing "generateStaticParams\(\)"|cannot be used with "output: export"|Page with `dynamic = "force-dynamic"` couldn't be exported|API Routes cannot be used with "output: export"/.test(log))

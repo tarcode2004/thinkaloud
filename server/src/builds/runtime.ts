@@ -3,14 +3,19 @@
 // (BUILD_MODE=local) on an internal port; the app host reverse-proxies app-<id>.<host> to it.
 // Containers are started lazily (on API boot and on the first request), restarted by Docker
 // (`--restart unless-stopped`), and removed when the app is rebuilt or deleted.
+// With network isolation (the default, see network.ts) the container sits on the isolated network:
+// no port is published, and the app host reaches it through the egress gateway's ingress tunnel.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { config } from '../lib/config.ts';
 import { paths } from '../lib/paths.ts';
 import { readMeta } from './meta.ts';
+import { connectIngress, ensureSandbox, networkIsolation, sandboxEnv, sandboxNames, sandboxRunArgs, type Ingress, type Sandbox } from './network.ts';
+import { splitDockerEnv } from './plan.ts';
 
 export const INTERNAL_PORT = 3000;
 const RUN_MEMORY = process.env.RUN_MEMORY || '1g';
@@ -21,6 +26,8 @@ export type RuntimeState = 'stopped' | 'starting' | 'running' | 'failed';
 interface Runtime {
   state: RuntimeState;
   port?: number;
+  /** Isolated network: connections go through the gateway's ingress tunnel instead of 127.0.0.1:<port>. */
+  via?: Ingress;
   error?: string;
   since: number;
   starting?: Promise<void>;
@@ -42,10 +49,41 @@ function rlog(appId: string, msg: string) {
 
 const docker = (args: string[], timeout = 30_000) => spawnSync('docker', args, { encoding: 'utf8', timeout });
 
-/** The runtime env for a server app: researcher env + PORT/HOSTNAME. Values travel via the process env, never argv. */
-function runtimeEnv(appId: string, port: number): Record<string, string> {
+/**
+ * `docker run` arguments that give a container its env vars without exposing the docker CLI to
+ * them (see splitDockerEnv). `logArgs` is the same with values left out, for the build log.
+ * Call cleanup() once the docker client has exited (it reads the file at startup).
+ */
+export function dockerEnvArgs(env: Record<string, string>): { args: string[]; logArgs: string[]; cleanup: () => void } {
+  const { file, inline } = splitDockerEnv(env);
+  const args: string[] = [];
+  const logArgs: string[] = [];
+  let dir: string | undefined;
+  if (file) {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-env-')); // 0700
+    const f = path.join(dir, 'env');
+    fs.writeFileSync(f, file, { mode: 0o600 });
+    args.push('--env-file', f);
+    logArgs.push('--env-file', '<env>');
+  }
+  for (const kv of inline) {
+    args.push('-e', kv);
+    logArgs.push('-e', `${kv.split('=')[0]}=<multi-line value>`);
+  }
+  return {
+    args,
+    logArgs,
+    cleanup: () => {
+      if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+/** The runtime env for a server app: researcher env + PORT/HOSTNAME. Values never reach the docker CLI's own env. */
+function runtimeEnv(appId: string, port: number, sandbox?: Sandbox): Record<string, string> {
   const meta = readMeta(appId);
   return {
+    ...(sandbox ? sandboxEnv(sandbox) : {}),
     ...(meta.env || {}),
     PORT: String(port),
     HOSTNAME: '0.0.0.0',
@@ -56,9 +94,22 @@ function runtimeEnv(appId: string, port: number): Record<string, string> {
   };
 }
 
-function probeHttp(port: number, timeoutMs = 3000): Promise<boolean> {
+/** A TCP connection to the app's server: straight to its local port, or through the ingress tunnel. */
+export function connectRuntime(rt: { port?: number; via?: Ingress }): net.Socket {
+  return rt.via ? connectIngress(rt.via) : net.connect(rt.port!, '127.0.0.1');
+}
+
+/**
+ * `http.request` options that reach the app's server. With `createConnection` and no `agent`, Node
+ * uses no agent at all, so a tunnelled connection (bound to one app) is never pooled or reused.
+ */
+export function runtimeRequestOptions(rt: { port?: number; via?: Ingress }): http.RequestOptions {
+  return rt.via ? { host: '127.0.0.1', port: rt.port, createConnection: () => connectRuntime(rt) } : { host: '127.0.0.1', port: rt.port };
+}
+
+function probeHttp(rt: { port?: number; via?: Ingress }, timeoutMs = 3000): Promise<boolean> {
   return new Promise((resolve) => {
-    const req = http.request({ host: '127.0.0.1', port, path: '/', method: 'HEAD', timeout: timeoutMs }, (res) => {
+    const req = http.request({ ...runtimeRequestOptions(rt), path: '/', method: 'HEAD', timeout: timeoutMs }, (res) => {
       res.resume();
       resolve(true);
     });
@@ -106,11 +157,50 @@ export function containerLogs(appId: string, tail = 200): string {
   return ((r.stdout || '') + (r.stderr || '')).trim();
 }
 
+/** `docker run` arguments for a server app's container (everything before the env arguments and the image). */
+export function serverRunArgs(o: { name: string; appId: string; uid: string; source: string; rel?: string; sandbox?: Pick<Sandbox, 'network' | 'gatewayIp'> }): string[] {
+  return [
+    'run', '-d', '--name', o.name, '--label', `thinkaloud.app=${o.appId}`,
+    '--restart', 'unless-stopped',
+    '--user', o.uid,
+    '--memory', RUN_MEMORY, '--memory-swap', RUN_MEMORY, '--cpus', RUN_CPUS, '--pids-limit', '1024',
+    '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+    // Isolated: no published port (Docker does not publish on internal networks; the app host uses the ingress tunnel).
+    ...(o.sandbox ? sandboxRunArgs(o.sandbox) : ['-p', `127.0.0.1::${INTERNAL_PORT}`]),
+    '-v', `${o.source}:/workspace`,
+    '-w', o.rel ? `/workspace/${o.rel}` : '/workspace',
+    '-e', 'HOME=/tmp',
+  ];
+}
+
+/** True when an existing container is attached the way the current isolation setting wants (else it is recreated). */
+export function onExpectedNetwork(host: { NetworkMode?: string; Dns?: string[] | null }, sandbox: Pick<Sandbox, 'network' | 'gatewayIp'> | undefined, sandboxNetwork: string): boolean {
+  if (sandbox) return host.NetworkMode === sandbox.network && !!host.Dns?.includes(sandbox.gatewayIp);
+  return host.NetworkMode !== sandboxNetwork;
+}
+
 async function startDocker(appId: string, rt: Runtime) {
   const meta = readMeta(appId);
   if (!meta.server) throw new Error('This app has no server build. Rebuild it.');
   const name = containerName(appId);
+  // Fail closed: when the isolated network cannot be set up, the app does not start on another one.
+  const sandbox = networkIsolation() ? await ensureSandbox() : undefined;
   let status = containerStatus(appId);
+  if (status) {
+    // Created under another isolation setting (or before isolation existed): move it by recreating it.
+    const r = docker(['inspect', '-f', '{{json .HostConfig}}', name]);
+    let hostConfig: { NetworkMode?: string; Dns?: string[] | null } = {};
+    try {
+      hostConfig = JSON.parse(r.stdout);
+    } catch {
+      /* treated as a mismatch below */
+    }
+    if (!onExpectedNetwork(hostConfig, sandbox, sandboxNames().network)) {
+      rlog(appId, `container ${name} is on network "${hostConfig.NetworkMode || '?'}" but network isolation is ${sandbox ? 'on' : 'off'}; recreating it`);
+      docker(['rm', '-f', name]);
+      status = undefined;
+    }
+  }
   if (status && status !== 'running') {
     rlog(appId, `container ${name} is ${status}, starting it`);
     const r = docker(['start', name]);
@@ -122,28 +212,30 @@ async function startDocker(appId: string, rt: Runtime) {
   }
   if (!status) {
     const uid = typeof process.getuid === 'function' ? `${process.getuid()}:${process.getgid!()}` : '1000:1000';
-    const env = runtimeEnv(appId, INTERNAL_PORT);
+    const env = dockerEnvArgs(runtimeEnv(appId, INTERNAL_PORT, sandbox));
     const args = [
-      'run', '-d', '--name', name, '--label', `thinkaloud.app=${appId}`,
-      '--restart', 'unless-stopped',
-      '--user', uid,
-      '--memory', RUN_MEMORY, '--memory-swap', RUN_MEMORY, '--cpus', RUN_CPUS, '--pids-limit', '1024',
-      '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-      '-p', `127.0.0.1::${INTERNAL_PORT}`,
-      '-v', `${paths.appSource(appId)}:/workspace`,
-      '-w', meta.server.rel ? `/workspace/${meta.server.rel}` : '/workspace',
-      '-e', 'HOME=/tmp',
-      ...Object.keys(env).flatMap((k) => ['-e', k]),
+      ...serverRunArgs({ name, appId, uid, source: paths.appSource(appId), rel: meta.server.rel, sandbox }),
+      ...env.args,
       meta.server.image, 'bash', '-c', meta.server.start,
     ];
-    rlog(appId, `docker run ${meta.server.image} (${RUN_MEMORY} RAM, ${RUN_CPUS} CPU, restart unless-stopped): ${meta.server.start}`);
-    const r = spawnSync('docker', args, { encoding: 'utf8', timeout: 120_000, env: { ...process.env, ...env } });
+    rlog(appId, `docker run ${meta.server.image} (${RUN_MEMORY} RAM, ${RUN_CPUS} CPU, restart unless-stopped, network: ${sandbox ? `isolated "${sandbox.network}", public internet only` : 'unrestricted, BUILD_NETWORK_ISOLATION=off'}): ${meta.server.start}`);
+    let r;
+    try {
+      r = spawnSync('docker', args, { encoding: 'utf8', timeout: 120_000 });
+    } finally {
+      env.cleanup();
+    }
     if (r.status !== 0) throw new Error(`docker run failed: ${(r.stderr || r.stdout || '').trim().slice(0, 500)}`);
   }
-  const port = containerPort(appId);
-  if (!port) throw new Error('Could not read the container port');
-  rt.port = port;
-  await waitHealthy(appId, port, () => {
+  if (sandbox) {
+    rt.port = INTERNAL_PORT;
+    rt.via = { port: sandbox.ingressPort, token: sandbox.token, host: name, targetPort: INTERNAL_PORT };
+  } else {
+    const port = containerPort(appId);
+    if (!port) throw new Error('Could not read the container port');
+    rt.port = port;
+  }
+  await waitHealthy(appId, rt, () => {
     const s = containerStatus(appId);
     return s === 'running' || s === 'restarting' ? undefined : `container ${s || 'is gone'}`;
   });
@@ -168,14 +260,14 @@ async function startLocal(appId: string, rt: Runtime) {
       rlog(appId, exited);
     }
   });
-  await waitHealthy(appId, port, () => exited);
+  await waitHealthy(appId, rt, () => exited);
 }
 
-async function waitHealthy(appId: string, port: number, dead: () => string | undefined) {
+async function waitHealthy(appId: string, rt: Runtime, dead: () => string | undefined) {
   const t0 = Date.now();
   while (Date.now() - t0 < START_TIMEOUT_MS) {
-    if (await probeHttp(port)) {
-      rlog(appId, `listening (internal port ${port}) after ${Math.round((Date.now() - t0) / 1000)}s`);
+    if (await probeHttp(rt)) {
+      rlog(appId, `listening (${rt.via ? `port ${rt.port} on the isolated network` : `internal port ${rt.port}`}) after ${Math.round((Date.now() - t0) / 1000)}s`);
       return;
     }
     const d = dead();

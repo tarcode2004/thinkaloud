@@ -10,10 +10,15 @@ import {
   REALTIME_VOICES,
   languageName,
   newId,
+  type AssignmentRule,
+  type ModeratedLiveState,
   type Protocol,
+  type SessionAssignment,
   type PublicLinkInfo,
   type RealtimeProvider,
   type RealtimeTokenResponse,
+  type ResumeSessionResponse,
+  type SessionProgress,
   type StartSessionResponse,
   type Step,
 } from '@thinkaloud/shared';
@@ -21,18 +26,31 @@ import { db, json, tx } from '../db.ts';
 import { HttpError, parse } from '../lib/http.ts';
 import { assertParticipant } from '../lib/auth.ts';
 import { config } from '../lib/config.ts';
+import { rateLimit } from '../lib/guards.ts';
 import { paths } from '../lib/paths.ts';
 import { refreshCompletionScore } from '../lib/taskScore.ts';
 import { parseProtocol, sessionFromRow, sessionProtocolFromRow, variantFromRow, type Row } from '../lib/repo.ts';
 import { checkConsentSubmission, loadConsentForm, publicConsentForm, sendConsentDocument } from './consent.ts';
 import { entitlement } from '../billing/account.ts';
-import { markVoiceStarted, recordSessionUsage, touchVoice } from '../billing/usage.ts';
+import { setLiveState, takeCommands } from '../lib/moderated.ts';
+import { markVoiceStarted, recordSessionUsage, touchVoice, voiceSegmentOpen } from '../billing/usage.ts';
 
 export const participantRouter = Router();
 
 export const MAX_EVENTS_PER_BATCH = 2000;
 const MAX_EVENT_DATA_BYTES = 256 * 1024;
 const MAX_TOKENS_PER_SESSION = 30;
+// Per-session storage budgets. The participant API is public (anyone with a study link gets a session
+// secret), so without a ceiling one session could fill the disk with chunks or the database with events.
+// Far above what a real session produces; read at call time so deployments (and tests) can tune them.
+const maxSessionFileBytes = () => Number(process.env.SESSION_MAX_UPLOAD_BYTES) || 2 * 1024 ** 3;
+const maxSessionEventBytes = () => Number(process.env.SESSION_MAX_EVENT_BYTES) || 256 * 1024 ** 2;
+/** An ended session still takes late uploads (the last chunks, a pagehide beacon) for this long. */
+const lateUploadGraceMs = () => (Number(process.env.SESSION_LATE_UPLOAD_GRACE_MINUTES) || 10) * 60_000;
+/** A participant may come back to a running session (reload, reopened tab) this long after its last activity. */
+const resumeWindowMs = () => (Number(process.env.SESSION_RESUME_WINDOW_MINUTES) || 120) * 60_000;
+/** Event numbers skipped at a resume, so a late upload from the page that went away cannot collide with the new one. */
+export const RESUME_SEQ_GAP = 1000;
 
 // ── pure helpers (exported for tests) ────────────────────────────────────────
 
@@ -64,6 +82,24 @@ export function resolveStepOrder(steps: Step[], randomize: boolean, rng: () => n
   slots.forEach((slot, k) => (out[slot] = tasks[k]));
   return out;
 }
+
+/**
+ * Desktop-only studies: is this clearly a phone? The landing page does the real check (and never
+ * creates a session on a phone or tablet); this is the server's soft backstop for clients that skip
+ * it. Only an unmistakable phone is refused — a phone user agent together with a phone-sized screen
+ * and no mouse / trackpad. Anything ambiguous (tablets, odd user agents, missing data) is accepted.
+ */
+export function clearlyPhone(device: { userAgent?: string; screenW?: number; screenH?: number; viewportW?: number; finePointer?: boolean; uaMobile?: boolean } | null | undefined): boolean {
+  if (!device || device.finePointer === true) return false;
+  const ua = String(device.userAgent ?? '');
+  const phoneUa = /iPhone|iPod|Windows Phone|IEMobile|BlackBerry|Opera Mini/i.test(ua) || (/Android/i.test(ua) && /Mobile/i.test(ua)) || (device.uaMobile === true && !/iPad|Tablet/i.test(ua));
+  if (!phoneUa) return false;
+  const shortSide = Math.min(Number(device.screenW) || Infinity, Number(device.screenH) || Infinity);
+  const narrow = (Number(device.viewportW) || Infinity) < 600;
+  return shortSide < 600 || (shortSide === Infinity && narrow);
+}
+
+export const DESKTOP_REQUIRED_MESSAGE = 'This study needs a desktop or laptop computer with a mouse or trackpad.';
 
 const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 export function participantCode(): string {
@@ -129,6 +165,22 @@ function protocolForVariant(variantId: string | null | undefined, studyId: strin
   return { variant, protocol: pr ? parseProtocol(pr.protocol) : null };
 }
 
+/**
+ * The study's assignment question, limited to variants that are active. Null when the study has none,
+ * the link is pinned to one variant, or fewer than two options are left (then assignment is the usual one).
+ */
+function assignmentRule(study: Row, link: Row): AssignmentRule | null {
+  if (link.variant_id || !study.assignment) return null;
+  const rule = json.parse<AssignmentRule | null>(study.assignment, null);
+  if (!rule || rule.kind !== 'rank_middle' || !Array.isArray(rule.options)) return null;
+  const active = new Set(activeVariants(study.id as string).map((v) => v.id));
+  const options = rule.options.filter((o) => active.has(o.variantId));
+  return options.length >= 2 ? { ...rule, options } : null;
+}
+
+/** The middle of a ranking: 2nd of 3, 2nd of 4, 3rd of 5. */
+export const middleOf = <T,>(ranked: T[]): T => ranked[Math.floor(ranked.length / 2) - (ranked.length % 2 === 0 ? 1 : 0)];
+
 // ── GET /links/:token ────────────────────────────────────────────────────────
 
 participantRouter.get('/links/:token', (req, res) => {
@@ -146,7 +198,12 @@ participantRouter.get('/links/:token', (req, res) => {
     language: protocol?.moderation.language ?? 'en',
     consentForm: publicConsentForm(study.id as string, link.token as string),
     available: !reason && Boolean(protocol),
+    // Checked by the landing page before consent (no session is created on a phone or tablet).
+    ...(protocol?.requirements?.desktopOnly ? { requirements: { desktopOnly: true } } : {}),
+    ...(link.mode === 'moderated' ? { moderated: true } : {}),
   };
+  const rule = preview && forced ? null : assignmentRule(study, link);
+  if (rule) info.assignment = { prompt: rule.prompt, options: rule.options.map((o) => ({ id: o.variantId, label: o.label })) };
   if (reason) info.unavailableReason = reason;
   else if (!protocol) info.unavailableReason = 'inactive';
   res.json(info);
@@ -177,6 +234,10 @@ const StartSession = z.object({
     dpr: z.number(),
     timezone: shortStr(100),
     language: shortStr(50),
+    // Input capabilities (newer clients; used for desktop-only studies).
+    finePointer: z.boolean().optional(),
+    maxTouchPoints: z.number().min(0).max(256).optional(),
+    uaMobile: z.boolean().optional(),
   }),
   consent: z.object({
     version: shortStr(50),
@@ -195,6 +256,7 @@ const StartSession = z.object({
     .refine((r) => !r || Object.keys(r).length <= 60, 'Too many fields'),
   preview: z.boolean().optional(),
   variantId: shortStr(100).optional(),
+  assignmentRanking: z.array(shortStr(100)).max(20).optional(),
 });
 
 participantRouter.post('/links/:token/sessions', (req, res) => {
@@ -213,11 +275,22 @@ participantRouter.post('/links/:token/sessions', (req, res) => {
 
     // Variant assignment.
     let variant: Row | undefined;
+    let assignment: SessionAssignment | null = null;
+    const rule = assignmentRule(study, link);
+    const ranking = body.assignmentRanking ?? [];
+    // A complete ranking of the study's options: the participant gets the middle one. Anything else
+    // (no rule, an old page that never asked, a variant switched off meanwhile) falls back to the usual assignment.
+    const ranked = rule && ranking.length === rule.options.length && new Set(ranking).size === ranking.length ? ranking.map((id) => rule.options.find((o) => o.variantId === id)) : null;
     if (preview && body.variantId) {
       variant = db.prepare('SELECT * FROM variants WHERE id = ? AND study_id = ?').get(body.variantId, studyId) as Row | undefined;
       if (!variant) throw new HttpError(400, 'Unknown variant');
     } else if (link.variant_id) {
       variant = db.prepare('SELECT * FROM variants WHERE id = ?').get(link.variant_id as string) as Row | undefined;
+    } else if (rule && ranked && ranked.every(Boolean)) {
+      const order = ranked as AssignmentRule['options'];
+      const chosen = middleOf(order);
+      variant = db.prepare('SELECT * FROM variants WHERE id = ?').get(chosen.variantId) as Row | undefined;
+      assignment = { kind: 'rank_middle', ranking: order, chosenVariantId: chosen.variantId };
     } else {
       const variants = activeVariants(studyId);
       const counts: Record<string, number> = {};
@@ -231,13 +304,20 @@ participantRouter.post('/links/:token/sessions', (req, res) => {
     const pr = db.prepare('SELECT protocol FROM protocols WHERE id = ?').get(variant.protocol_id as string) as Row | undefined;
     if (!pr) throw new HttpError(409, 'This study has no protocol');
     const protocol = parseProtocol(pr.protocol);
+    // Desktop-only study on what is clearly a phone: refused before anything is stored (owner previews only get a warning in the browser).
+    if (!preview && protocol.requirements?.desktopOnly && clearlyPhone(body.device)) throw new HttpError(409, DESKTOP_REQUIRED_MESSAGE, { reason: 'desktop_required' });
     // Consent form: validate participant info (age gate included) before anything is stored.
     const form = checkConsentSubmission(studyId, body.consent, body.participantInfo, { ageGate: protocol.consent.ageGate });
+    // Age gate, enforced here and not only in the browser: with the gate on, a session needs either an
+    // age that passed the form's check or the explicit confirmation — with or without a consent form,
+    // and also when the form's age field is optional and was left blank.
+    if (protocol.consent.ageGate && !(form.record.ageConfirmed ?? body.consent.ageConfirmed)) {
+      throw new HttpError(400, 'Please confirm that you are old enough to take part.', { reason: 'age_not_confirmed', fields: { ageConfirm: 'Please confirm your age to continue.' } });
+    }
     const consentRecord = { ...body.consent, ...form.record, acceptedAt: body.consent.acceptedAt || Date.now() };
     const steps = resolveStepOrder(protocol.steps, protocol.randomizeTasks);
 
-    const app = variant.app_id ? (db.prepare('SELECT * FROM apps WHERE id = ?').get(variant.app_id as string) as Row | undefined) : undefined;
-    const appUrl = app && app.status === 'ready' && app.url ? withAppParams(String(app.url), String(variant.app_params ?? '')) : null;
+    const { appUrl, appInstrumented } = sessionApp(variant);
 
     let code = participantCode();
     for (let i = 0; i < 20 && db.prepare('SELECT 1 FROM sessions WHERE study_id = ? AND participant_code = ?').get(studyId, code); i++) {
@@ -247,13 +327,13 @@ participantRouter.post('/links/:token/sessions', (req, res) => {
     const secret = crypto.randomBytes(24).toString('base64url');
     db.prepare(
       `INSERT INTO sessions (id, study_id, variant_id, link_id, secret, participant_code, status, consent, device, url_params,
-         step_order, steps, protocol_snapshot, preview, created_at, participant_info)
-       VALUES (?, ?, ?, ?, ?, ?, 'consented', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         step_order, steps, protocol_snapshot, preview, created_at, participant_info, assignment, moderated)
+       VALUES (?, ?, ?, ?, ?, ?, 'consented', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id, studyId, variant.id as string, link.id as string, secret, code,
       json.str(consentRecord),
       json.str(body.device), json.str(body.urlParams), json.str(steps.map((s) => s.id)), json.str(steps), json.str(protocol),
-      preview ? 1 : 0, Date.now(), form.info ? json.str(form.info) : null,
+      preview ? 1 : 0, Date.now(), form.info ? json.str(form.info) : null, assignment ? json.str(assignment) : null, link.mode === 'moderated' ? 1 : 0,
     );
     const response: StartSessionResponse = {
       session: sessionFromRow(db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as Row),
@@ -262,8 +342,9 @@ participantRouter.post('/links/:token/sessions', (req, res) => {
       protocol,
       steps,
       appUrl,
-      appInstrumented: Boolean(app?.instrumented),
+      appInstrumented,
       redirectUrl: preview ? null : ((link.redirect_url as string | null) ?? null),
+      ...(link.mode === 'moderated' ? { moderated: true } : {}),
     };
     return response;
   });
@@ -272,20 +353,173 @@ participantRouter.post('/links/:token/sessions', (req, res) => {
 
 // ── session-scoped calls ─────────────────────────────────────────────────────
 
-function sessionFor(req: Request, opts: { allowEnded?: boolean } = {}) {
+const isEnded = (row: Row) => row.status === 'completed' || row.status === 'abandoned';
+
+/**
+ * The session behind a participant call. A withdrawn session refuses everything with 410 (permanent:
+ * clients stop retrying). An ended one (completed / abandoned) is refused with 409 unless the call is
+ * `allowEnded` (idempotent begin / complete) or a `lateUpload` (events and recording chunks), which is
+ * accepted for a short grace window after the end and refused with 410 afterwards.
+ */
+function sessionFor(req: Request, opts: { allowEnded?: boolean; lateUpload?: boolean } = {}) {
   const row = assertParticipant(req, String(req.params.sid));
-  if (row.status === 'withdrawn') throw new HttpError(410, 'This session was withdrawn');
-  if (!opts.allowEnded && (row.status === 'completed' || row.status === 'abandoned')) throw new HttpError(409, 'This session has ended');
+  if (row.status === 'withdrawn') throw new HttpError(410, 'This session was withdrawn', { reason: 'withdrawn' });
+  if (isEnded(row)) {
+    if (opts.lateUpload) {
+      if (Date.now() - Number(row.ended_at ?? 0) > lateUploadGraceMs()) throw new HttpError(410, 'This session has ended', { reason: 'ended', status: row.status });
+    } else if (!opts.allowEnded) throw new HttpError(409, 'This session has ended', { reason: 'ended', status: row.status });
+  }
   return row;
 }
 
 participantRouter.post('/sessions/:sid/begin', (req, res) => {
   const row = sessionFor(req, { allowEnded: true });
   if (row.started_at != null) return void res.json({ startedAt: Number(row.started_at) });
-  if (row.status === 'completed' || row.status === 'abandoned') throw new HttpError(409, 'This session has ended');
+  if (isEnded(row)) throw new HttpError(409, 'This session has ended', { reason: 'ended', status: row.status });
   const startedAt = Date.now();
   db.prepare("UPDATE sessions SET status = 'in_progress', started_at = ? WHERE id = ? AND started_at IS NULL").run(startedAt, row.id as string);
   res.json({ startedAt });
+});
+
+// ── resume (reload / reopened tab) ───────────────────────────────────────────
+
+function sessionApp(variant: Row | undefined): { appUrl: string | null; appInstrumented: boolean } {
+  const app = variant?.app_id ? (db.prepare('SELECT * FROM apps WHERE id = ?').get(variant.app_id as string) as Row | undefined) : undefined;
+  return {
+    appUrl: app && app.status === 'ready' && app.url ? withAppParams(String(app.url), String(variant?.app_params ?? '')) : null,
+    appInstrumented: Boolean(app?.instrumented),
+  };
+}
+
+/** Where a session stands, from what the server has stored (events, answers, task results, files). */
+export function sessionProgress(row: Row, steps: Step[], now = Date.now()): SessionProgress {
+  const id = row.id as string;
+  const agg = db.prepare('SELECT MAX(seq) AS seq, MAX(at) AS at FROM events WHERE session_id = ?').get(id) as { seq: number | null; at: number | null };
+  // Event times are the client's wall clock: never trust one from the future.
+  const lastEventAt = agg.at != null ? Math.min(Number(agg.at), now) : null;
+  const lastActivityAt = Math.max(Number(row.created_at ?? 0), Number(row.started_at ?? 0), Math.min(Number(row.voice_last_seen_at ?? 0), now), lastEventAt ?? 0);
+
+  // The runner logs step.enter for every step it enters: the latest one is where the participant was.
+  const enter = db.prepare("SELECT data FROM events WHERE session_id = ? AND kind = 'step.enter' ORDER BY seq DESC LIMIT 1").get(id) as { data: string } | undefined;
+  const raw = Number(json.parse<{ index?: unknown }>(enter?.data, {}).index);
+  const stepIndex = enter && Number.isInteger(raw) ? Math.max(-1, Math.min(steps.length, raw)) : -1;
+  const step = stepIndex >= 0 && stepIndex < steps.length ? steps[stepIndex] : null;
+
+  const answers = (db.prepare('SELECT * FROM answers WHERE session_id = ? ORDER BY at').all(id) as Row[]).map((a) => ({
+    stepId: String(a.step_id),
+    questionId: String(a.question_id),
+    ...(a.text != null ? { text: String(a.text) } : {}),
+    ...(a.value != null ? { value: Number(a.value) } : {}),
+    ...(a.choices ? { choices: json.parse<string[]>(a.choices, []) } : {}),
+    ...(a.declined ? { declined: true } : {}),
+    source: String(a.source) as 'voice' | 'screen' | 'text',
+  }));
+  const taskResults = (db.prepare('SELECT step_id, outcome, source, started_at, ended_at FROM task_results WHERE session_id = ?').all(id) as Row[]).map((r) => ({
+    stepId: String(r.step_id),
+    outcome: String(r.outcome) as SessionProgress['taskResults'][number]['outcome'],
+    source: String(r.source) as SessionProgress['taskResults'][number]['source'],
+    startedAt: Number(r.started_at),
+    endedAt: Number(r.ended_at),
+  }));
+
+  let currentTask: SessionProgress['currentTask'] = null;
+  let skippedQuestionIds: string[] = [];
+  if (step) {
+    if (step.type === 'task' && !taskResults.some((r) => r.stepId === step.id)) {
+      const ts = db.prepare("SELECT data, at FROM events WHERE session_id = ? AND kind = 'task.start' AND step_id = ? ORDER BY seq DESC LIMIT 1").get(id, step.id) as { data: string; at: number } | undefined;
+      if (ts) {
+        const startedAt = Number(json.parse<{ startedAt?: unknown }>(ts.data, {}).startedAt) || Number(ts.at);
+        // Time the participant had the session paused during this task is not task time either.
+        const pauses = db.prepare("SELECT data FROM events WHERE session_id = ? AND kind = 'session.resumed_from_pause' AND step_id = ? AND at >= ?").all(id, step.id, Math.round(startedAt)) as { data: string }[];
+        const pausedMs = pauses.reduce((n, p) => n + Math.max(0, Number(json.parse<{ pausedMs?: unknown }>(p.data, {}).pausedMs) || 0), 0);
+        // Time on the task up to the last sign of life; the time the page was gone does not count.
+        currentTask = { stepId: step.id, startedAt, activeMs: Math.max(0, (lastEventAt ?? startedAt) - startedAt - pausedMs) };
+      }
+    }
+    const obs = db.prepare("SELECT data FROM events WHERE session_id = ? AND kind = 'observation' AND step_id = ?").all(id, step.id) as { data: string }[];
+    skippedQuestionIds = [
+      ...new Set(
+        obs
+          .map((o) => json.parse<{ kind?: string; questionId?: unknown }>(o.data, {}))
+          .filter((d) => d.kind === 'question_skipped' && typeof d.questionId === 'string')
+          .map((d) => d.questionId as string),
+      ),
+    ];
+  }
+  // Observation checklist hits already logged (any step): the resumed page does not log them again.
+  const observed = new Map<string, { id: string; stepId: string }>();
+  for (const o of db.prepare(`SELECT step_id, data FROM events WHERE session_id = ? AND kind = 'observation' AND data LIKE '%"kind":"checklist"%'`).all(id) as { step_id: string | null; data: string }[]) {
+    const d = json.parse<{ kind?: unknown; id?: unknown; stepId?: unknown }>(o.data, {});
+    const stepId = typeof d.stepId === 'string' ? d.stepId : o.step_id;
+    if (d.kind === 'checklist' && typeof d.id === 'string' && stepId) observed.set(`${d.id}::${stepId}`, { id: d.id, stepId });
+  }
+
+  const dir = paths.session(id);
+  const files = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  const rrwebSeqs = files.map((f) => /^rrweb-(\d+)\.json$/.exec(f)).filter(Boolean).map((m) => Number(m![1]));
+  const tracks = new Set(files.map((f) => /^audio-([a-z0-9_]+)-\d+\.webm$/.exec(f)?.[1]).filter(Boolean));
+  let audioTrack = 'mixed';
+  for (let n = 1; tracks.has(audioTrack) && n < 100; n++) audioTrack = `mixed_r${n}`;
+  const resumed = db.prepare("SELECT COUNT(*) AS n FROM events WHERE session_id = ? AND kind = 'session.resumed'").get(id) as { n: number };
+
+  return {
+    stepIndex,
+    completedStepIds: steps.slice(0, Math.max(0, stepIndex)).map((s) => s.id),
+    answers,
+    taskResults,
+    currentTask,
+    skippedQuestionIds,
+    lastActivityAt,
+    nextEventSeq: agg.seq == null ? 1 : Number(agg.seq) + 1 + RESUME_SEQ_GAP,
+    nextRrwebSeq: (rrwebSeqs.length ? Math.max(...rrwebSeqs) : 0) + 1,
+    audioTrack,
+    resumeCount: Number(resumed.n),
+    ...(observed.size ? { observed: [...observed.values()] } : {}),
+  };
+}
+
+/** The session's continue link, while it is valid (created by the researcher; see analytics routes). */
+function liveResumeLink(sessionId: string): boolean {
+  const r = db.prepare('SELECT expires_at FROM session_resume_links WHERE session_id = ?').get(sessionId) as Row | undefined;
+  return Boolean(r && Number(r.expires_at) > Date.now());
+}
+
+// A continue link (`/s/<link>?resume=<token>`) is exchanged for the session's id and secret, which the
+// page then keeps exactly as if this browser had started the session. Reusable until it expires or is
+// turned off; ended and withdrawn sessions are refused.
+participantRouter.get('/resume-links/:token', rateLimit({ windowMs: 60_000, max: 30 }), (req, res) => {
+  const r = db.prepare('SELECT session_id, expires_at FROM session_resume_links WHERE token = ?').get(String(req.params.token)) as Row | undefined;
+  const row = r && Number(r.expires_at) > Date.now() ? (db.prepare('SELECT * FROM sessions WHERE id = ?').get(String(r.session_id)) as Row | undefined) : undefined;
+  if (!row || row.status === 'withdrawn' || isEnded(row)) throw new HttpError(404, 'This link is no longer available', { reason: 'resume_link_invalid' });
+  const link = row.link_id ? (db.prepare('SELECT token FROM links WHERE id = ?').get(String(row.link_id)) as Row | undefined) : undefined;
+  if (!link) throw new HttpError(404, 'This link is no longer available', { reason: 'resume_link_invalid' });
+  res.json({ sessionId: String(row.id), secret: String(row.secret), linkToken: String(link.token) });
+});
+
+// Read-only and repeatable: the client logs `session.resumed` itself once the participant continues.
+participantRouter.get('/sessions/:sid/resume', (req, res) => {
+  const row = sessionFor(req); // 410 withdrawn, 409 ended: those are never resumed
+  const protocol = sessionProtocolFromRow(row);
+  const steps = json.parse<Step[]>(row.steps, []);
+  if (!protocol || !steps.length) throw new HttpError(409, 'This session cannot be continued', { reason: 'not_resumable' });
+  const now = Date.now();
+  const progress = sessionProgress(row, steps, now);
+  if (now - progress.lastActivityAt > resumeWindowMs() && !liveResumeLink(String(row.id))) throw new HttpError(409, 'This session has been inactive for too long to continue', { reason: 'expired' });
+  const variant = db.prepare('SELECT * FROM variants WHERE id = ?').get(row.variant_id as string) as Row | undefined;
+  const link = row.link_id ? (db.prepare('SELECT redirect_url FROM links WHERE id = ?').get(row.link_id as string) as Row | undefined) : undefined;
+  const out: ResumeSessionResponse = {
+    session: sessionFromRow(row),
+    variant: { id: String(row.variant_id), name: String(variant?.name ?? '') },
+    protocol,
+    steps,
+    ...sessionApp(variant),
+    redirectUrl: row.preview ? null : ((link?.redirect_url as string | null) ?? null),
+    ...(row.moderated ? { moderated: true } : {}),
+    now,
+    startedAt: row.started_at != null ? Number(row.started_at) : null,
+    progress,
+  };
+  res.json(out);
 });
 
 // Events
@@ -302,7 +536,9 @@ const EventsBody = z.object({ events: z.array(z.unknown()).max(MAX_EVENTS_PER_BA
 const TaskEndData = z.object({
   stepId: z.string().max(100).optional(),
   outcome: z.enum(['success', 'partial', 'failure', 'abandoned', 'timeout']),
-  source: z.enum(['rule', 'ai', 'participant', 'researcher']).default('ai'),
+  // 'researcher' is reserved for overrides made through the researcher API: a participant client must
+  // never be able to mark its own result as a researcher decision (which is also protected from updates).
+  source: z.enum(['rule', 'ai', 'participant']).catch('ai'),
   startedAt: z.number(),
   endedAt: z.number(),
   durationMs: z.number().min(0),
@@ -325,6 +561,18 @@ const AnswerData = z.object({
 export function ingestEvents(sessionId: string, rawEvents: unknown[]): { accepted: number; rejected: number } {
   let accepted = 0;
   let rejected = 0;
+  let completedByEvent = false;
+  // Event storage budget: bytes already stored for this session (read once, then tracked in memory).
+  let usedBytes = eventBytes.get(sessionId) ?? -1;
+  if (usedBytes < 0) {
+    if (eventBytes.size > 5000) eventBytes.clear(); // bounded cache; totals are re-read from the database on demand
+    usedBytes = Number((db.prepare('SELECT COALESCE(SUM(LENGTH(data)), 0) AS n FROM events WHERE session_id = ?').get(sessionId) as { n: number }).n);
+    eventBytes.set(sessionId, usedBytes);
+  }
+  const budget = maxSessionEventBytes();
+  // Human-moderated session: the moderator records task outcomes from the console (through the participant's
+  // page). They are stored as the researcher's decision and stay editable for the rest of the session.
+  const moderated = Boolean((db.prepare('SELECT moderated FROM sessions WHERE id = ?').get(sessionId) as Row | undefined)?.moderated);
   tx(() => {
     let nextSeq: number | null = null;
     const insert = db.prepare('INSERT OR IGNORE INTO events (session_id, seq, kind, t, at, step_id, data) VALUES (?, ?, ?, ?, ?, ?, ?)');
@@ -333,7 +581,7 @@ export function ingestEvents(sessionId: string, rawEvents: unknown[]): { accepte
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (session_id, step_id) DO UPDATE SET outcome = excluded.outcome, source = excluded.source,
          started_at = excluded.started_at, ended_at = excluded.ended_at, duration_ms = excluded.duration_ms, evidence = excluded.evidence
-       WHERE task_results.source != 'researcher'`,
+       WHERE task_results.source != 'researcher' OR ?`,
     );
     const upsertAnswer = db.prepare(
       `INSERT INTO answers (session_id, step_id, question_id, text, value, choices, source, at, declined, wording) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -348,7 +596,7 @@ export function ingestEvents(sessionId: string, rawEvents: unknown[]): { accepte
       }
       const e = p.data;
       const data = JSON.stringify(e.data);
-      if (data.length > MAX_EVENT_DATA_BYTES) {
+      if (data.length > MAX_EVENT_DATA_BYTES || usedBytes + data.length > budget) {
         rejected++;
         continue;
       }
@@ -364,13 +612,15 @@ export function ingestEvents(sessionId: string, rawEvents: unknown[]): { accepte
       const changed = Number(insert.run(sessionId, seq, e.kind, Math.round(e.t), Math.round(e.at), stepId, data).changes);
       if (!changed) continue; // duplicate (session_id, seq): already processed
       accepted++;
+      usedBytes += data.length;
 
       if (e.kind === 'task.end') {
         const d = TaskEndData.safeParse(e.data);
         const sid = stepId ?? (d.success ? d.data.stepId : undefined);
         if (d.success && sid) {
           const x = d.data;
-          upsertTask.run(sessionId, sid, x.outcome, x.source, Math.round(x.startedAt), Math.round(x.endedAt), Math.round(x.durationMs), x.evidence ?? null);
+          const source = moderated && e.data.by === 'moderator' ? 'researcher' : x.source;
+          upsertTask.run(sessionId, sid, x.outcome, source, Math.round(x.startedAt), Math.round(x.endedAt), Math.round(x.durationMs), x.evidence ?? null, moderated ? 1 : 0);
           refreshCompletionScore(sessionId, sid);
         }
       } else if (e.kind === 'task.assist') {
@@ -378,7 +628,8 @@ export function ingestEvents(sessionId: string, rawEvents: unknown[]): { accepte
         if (stepId) refreshCompletionScore(sessionId, stepId);
       } else if (e.kind === 'task.resume') {
         // "Back to task" after an accidental "I'm done": the outcome is recorded again when the task ends.
-        if (stepId) db.prepare('DELETE FROM task_results WHERE session_id = ? AND step_id = ?').run(sessionId, stepId);
+        // (A researcher's override is never undone by participant events.)
+        if (stepId) db.prepare("DELETE FROM task_results WHERE session_id = ? AND step_id = ? AND (source != 'researcher' OR ?)").run(sessionId, stepId, moderated ? 1 : 0);
       } else if (e.kind === 'answer') {
         const d = AnswerData.safeParse(e.data);
         const sid = stepId ?? (d.success ? d.data.stepId : undefined);
@@ -389,14 +640,33 @@ export function ingestEvents(sessionId: string, rawEvents: unknown[]): { accepte
       } else if (e.kind === 'eyetracking.calibrated') {
         const err = Number(e.data.errorPx);
         if (Number.isFinite(err)) db.prepare('UPDATE sessions SET gaze_error_px = ? WHERE id = ?').run(err, sessionId);
+      } else if (e.kind === 'eyetracking.disabled') {
+        // Agreed to, but not used (poor calibration, skipped, unavailable): the consent record says so, and
+        // a calibration error measured before that no longer describes any recorded gaze.
+        const row = db.prepare('SELECT consent FROM sessions WHERE id = ?').get(sessionId) as Row | undefined;
+        const consent = json.parse<Record<string, unknown> | null>(row?.consent, null);
+        if (consent) db.prepare('UPDATE sessions SET consent = ?, gaze_error_px = NULL WHERE id = ?').run(json.str({ ...consent, eyeTrackingEffective: false }), sessionId);
+      } else if (e.kind === 'session.end') {
+        // "Finish early" (the /complete call carries it too; this covers a completion call that got lost).
+        if (e.data.endedEarly === true) db.prepare('UPDATE sessions SET ended_early = 1 WHERE id = ?').run(sessionId);
+        // The session reached its end in the browser. The page reports completion separately, after its last
+        // uploads, and that call is lost when the tab is closed right after the goodbye: the event is enough.
+        if (e.data.status === 'completed') {
+          const done = db.prepare("UPDATE sessions SET status = 'completed', ended_at = ? WHERE id = ? AND status NOT IN ('completed', 'abandoned', 'withdrawn')").run(Math.round(e.at), sessionId);
+          if (Number(done.changes)) completedByEvent = true;
+        }
       }
     }
   });
+  eventBytes.set(sessionId, usedBytes); // only reached when the transaction committed
+  if (completedByEvent) recordSessionUsage(sessionId); // billing: once per session (idempotent), as in /complete
   return { accepted, rejected };
 }
 
+const eventBytes = new Map<string, number>();
+
 participantRouter.post('/sessions/:sid/events', (req, res) => {
-  const row = sessionFor(req, { allowEnded: true });
+  const row = sessionFor(req, { lateUpload: true });
   const body = parse(EventsBody, req.body);
   const { accepted, rejected } = ingestEvents(row.id as string, body.events);
   touchVoice(row.id as string);
@@ -410,19 +680,39 @@ const seqParam = (req: Request) => {
   return String(n).padStart(6, '0');
 };
 
+const sessionFileBytes = new Map<string, number>();
+
+function fileSize(file: string): number {
+  try {
+    return fs.statSync(file).size;
+  } catch {
+    return 0;
+  }
+}
+
 function writeSessionFile(sessionId: string, name: string, data: string | Buffer) {
   const dir = paths.session(sessionId);
-  fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, name);
+  // Storage budget: bytes already stored for this session (counted once from disk, then tracked here).
+  let used = sessionFileBytes.get(sessionId);
+  if (used === undefined) {
+    if (sessionFileBytes.size > 5000) sessionFileBytes.clear();
+    used = fs.existsSync(dir) ? fs.readdirSync(dir).reduce((n, f) => n + fileSize(path.join(dir, f)), 0) : 0;
+  }
+  const next = used - fileSize(file) + (typeof data === 'string' ? Buffer.byteLength(data) : data.length); // a retried chunk replaces itself
+  if (next > maxSessionFileBytes()) throw new HttpError(413, 'This session has reached its recording storage limit');
+  fs.mkdirSync(dir, { recursive: true });
   const tmp = `${file}.tmp-${process.pid}`;
   fs.writeFileSync(tmp, data);
   fs.renameSync(tmp, file);
+  sessionFileBytes.set(sessionId, next);
 }
 
 participantRouter.post('/sessions/:sid/rrweb', (req, res) => {
-  const row = sessionFor(req, { allowEnded: true });
+  const row = sessionFor(req, { lateUpload: true });
   const consent = json.parse<{ screen?: boolean } | null>(row.consent, null);
-  if (consent && consent.screen === false) throw new HttpError(403, 'Screen recording was not consented');
+  // Same rule as audio: both the participant's choice and the protocol's setting must allow it.
+  if ((consent && consent.screen === false) || sessionProtocolFromRow(row)?.consent.recordScreen === false) throw new HttpError(403, 'Screen recording was not consented');
   const seq = seqParam(req);
   const body = parse(z.object({ events: z.array(z.unknown()).max(50_000) }), req.body);
   writeSessionFile(row.id as string, `rrweb-${seq}.json`, JSON.stringify(body.events));
@@ -434,9 +724,10 @@ participantRouter.post(
   '/sessions/:sid/audio',
   express.raw({ type: ['audio/*', 'video/webm', 'application/octet-stream'], limit: '20mb' }),
   (req, res) => {
-    const row = sessionFor(req, { allowEnded: true });
+    const row = sessionFor(req, { lateUpload: true });
     const track = String(req.query.track ?? 'mixed');
-    if (track !== 'mixed' && track !== 'mic') throw new HttpError(400, 'track must be mixed or mic');
+    // A recording that starts again after a resume is a separate file: mixed_r1, mixed_r2, …
+    if (!/^(mixed|mic)(_r[1-9]\d?)?$/.test(track)) throw new HttpError(400, 'track must be mixed or mic');
     const seq = seqParam(req);
     const consent = json.parse<{ audio?: boolean } | null>(row.consent, null);
     const snapshot = sessionProtocolFromRow(row);
@@ -495,16 +786,21 @@ participantRouter.post('/sessions/:sid/realtime-token', async (req, res) => {
   const { provider: wantedProvider } = parse(z.object({ provider: z.enum(REALTIME_PROVIDERS).optional() }), req.body ?? {});
   const targets = realtimeTargets();
   // Only the owner's preview may pick the backend; real participants always get the default.
-  const target = row.preview && wantedProvider ? targets.all.find((t) => t.provider === wantedProvider) : targets.default;
+  // A human-moderated session only wants its speech transcribed: that is done by the self-hosted server's
+  // own speech-to-text (the page never asks for a response, so no language model runs). Never OpenAI.
+  const target = row.moderated ? targets.all.find((t) => t.selfHosted) : row.preview && wantedProvider ? targets.all.find((t) => t.provider === wantedProvider) : targets.default;
   if (!target) {
+    if (row.moderated) throw new HttpError(503, 'Live transcription is not available on this server (no self-hosted speech server)');
     if (wantedProvider && row.preview) throw new HttpError(400, `This server has no ${wantedProvider === 'openai' ? 'OpenAI API key' : 'self-hosted realtime server'} configured`);
     throw new HttpError(503, 'Voice moderation is not configured on this server (missing OPENAI_API_KEY)');
   }
   const selfHosted = target.selfHosted;
   const sessionId = row.id as string;
-  // Billing: a real session may only start voice while the owner's plan allows it. Reconnects of a
-  // session whose voice already started are never cut off.
-  if (!row.preview && row.voice_started_at == null) {
+  // Billing: a real session may only start voice while the owner's plan allows it. Checked on the
+  // first connection and when a participant comes back after the idle sweep billed the earlier stretch
+  // (that mint opens a new billed segment). A reconnect inside a running stretch is not checked: a
+  // conversation in progress is never cut off, and its minutes are billed when it ends.
+  if (!row.preview && !voiceSegmentOpen(sessionId)) {
     const owner = db.prepare('SELECT owner_id FROM studies WHERE id = ?').get(row.study_id as string) as Row | undefined;
     if (owner && !entitlement(String(owner.owner_id)).canRunSessions) throw new HttpError(409, UNAVAILABLE_MESSAGES.unavailable, { reason: 'unavailable' });
   }
@@ -535,7 +831,9 @@ participantRouter.post('/sessions/:sid/realtime-token', async (req, res) => {
   const mint = async (withReasoning: boolean) =>
     fetch(`${target.base}/realtime/client_secrets`, {
       method: 'POST',
-      headers: { ...(target.key ? { Authorization: `Bearer ${target.key}` } : {}), 'Content-Type': 'application/json' },
+        // X-ORT-Owner: the self-hosted server caps concurrent voice sessions per owner, so the tokens of one
+      // study session share one cap. Not sent to OpenAI.
+      headers: { ...(target.key ? { Authorization: `Bearer ${target.key}` } : {}), ...(selfHosted ? { 'X-ORT-Owner': sessionId } : {}), 'Content-Type': 'application/json' },
       body: JSON.stringify({ session: withReasoning ? { ...session, reasoning: { effort: config.realtimeEffort } } : session }),
       signal: AbortSignal.timeout(15_000),
     });
@@ -584,14 +882,27 @@ participantRouter.post('/sessions/:sid/realtime-token', async (req, res) => {
   res.json(out);
 });
 
+// Human-moderated sessions: the page reports its state and picks up the moderator's commands (about every 1.5 s).
+const SyncBody = z.object({ state: z.record(z.string(), z.unknown()), ack: z.number().int().min(0).default(0) });
+
+participantRouter.post('/sessions/:sid/sync', (req, res) => {
+  const row = sessionFor(req, { allowEnded: true });
+  const body = parse(SyncBody, req.body);
+  if (JSON.stringify(body.state).length > 64_000) throw new HttpError(413, 'State too large');
+  const id = row.id as string;
+  setLiveState(id, body.state as unknown as ModeratedLiveState);
+  res.json({ commands: isEnded(row) ? [] : takeCommands(id, body.ack) });
+});
+
 // complete / withdraw
 participantRouter.post('/sessions/:sid/complete', (req, res) => {
   const row = sessionFor(req, { allowEnded: true });
-  const { status } = parse(z.object({ status: z.enum(['completed', 'abandoned']).default('completed') }), req.body ?? {});
+  // `endedEarly`: the participant chose "Finish early" — a completed session whose remaining steps were not done.
+  const { status, endedEarly } = parse(z.object({ status: z.enum(['completed', 'abandoned']).default('completed'), endedEarly: z.boolean().optional() }), req.body ?? {});
   if (row.status !== 'completed' && row.status !== 'abandoned') {
-    db.prepare('UPDATE sessions SET status = ?, ended_at = ? WHERE id = ?').run(status, Date.now(), row.id as string);
+    db.prepare('UPDATE sessions SET status = ?, ended_at = ?, ended_early = ? WHERE id = ?').run(status, Date.now(), status === 'completed' && endedEarly ? 1 : 0, row.id as string);
   } else if (row.status === 'abandoned' && status === 'completed') {
-    db.prepare("UPDATE sessions SET status = 'completed' WHERE id = ?").run(row.id as string);
+    db.prepare("UPDATE sessions SET status = 'completed', ended_early = ? WHERE id = ?").run(endedEarly ? 1 : 0, row.id as string);
   }
   tokenCounts.delete(row.id as string);
   recordSessionUsage(row.id as string); // billing: once per session (idempotent)
@@ -613,6 +924,8 @@ export function withdrawSession(sessionId: string) {
   });
   fs.rmSync(paths.session(sessionId), { recursive: true, force: true });
   tokenCounts.delete(sessionId);
+  sessionFileBytes.delete(sessionId);
+  eventBytes.delete(sessionId);
 }
 
 participantRouter.post('/sessions/:sid/withdraw', (req, res) => {

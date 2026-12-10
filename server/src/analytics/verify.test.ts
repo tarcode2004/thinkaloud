@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchQuote, quoteMatchScore, verifyInsights, type SessionCorpus } from './verify.ts';
+import { isVerbatim, matchQuote, quoteMatchScore, verifyInsights, type SessionCorpus } from './verify.ts';
 
 const corpus: SessionCorpus[] = [
   {
@@ -98,4 +98,37 @@ test('moderator speech is never accepted as evidence', () => {
     known,
   );
   assert.equal(insights.length, 0);
+});
+
+test('a quote that drops words is not shown as the participant’s words', () => {
+  const lines: SessionCorpus[] = [
+    { sessionId: 's_2', participantCode: 'P-BBBB', variantId: 'v_a', lines: [{ t: 10_000, speaker: 'participant', text: 'Honestly this checkout is not at all easy to use for me.' }], events: [] },
+  ];
+  assert.equal(isVerbatim('this checkout is not at all easy', lines[0].lines[0].text), true);
+  assert.equal(isVerbatim('Honestly … easy to use', lines[0].lines[0].text), true, 'ellipsis joins two real excerpts');
+  assert.equal(isVerbatim('this checkout is easy to use', lines[0].lines[0].text), false, 'meaning inverted by leaving words out');
+  assert.equal(isVerbatim('easy to use … this checkout', lines[0].lines[0].text), false, 'parts must appear in order');
+  assert.equal(isVerbatim('…', lines[0].lines[0].text), false);
+  // In-order subsequence match: scores 1.0, so it passes as evidence — but the stored quote must be the real utterance.
+  assert.equal(quoteMatchScore('this checkout is easy to use', lines[0].lines[0].text), 1);
+  const { insights } = verifyInsights(
+    [
+      {
+        title: 'Checkout',
+        body: '',
+        severity: 'positive',
+        tags: [],
+        stepId: null,
+        variantId: null,
+        evidence: [
+          { session: 's_2', tSec: 10, quote: 'this checkout is easy to use', eventKind: null },
+          { session: 's_2', tSec: 10, quote: 'This checkout is NOT at all easy', eventKind: null },
+        ],
+      },
+    ],
+    lines,
+    known,
+  );
+  assert.equal(insights[0].evidence[0].quote, 'Honestly this checkout is not at all easy to use for me.');
+  assert.equal(insights[0].evidence[1].quote, 'This checkout is NOT at all easy');
 });

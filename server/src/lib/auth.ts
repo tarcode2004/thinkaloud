@@ -39,14 +39,17 @@ export function hashPassword(password: string): string {
 export function verifyPassword(password: string, stored: string): boolean {
   const [, saltHex, hashHex] = stored.split('$');
   if (!saltHex || !hashHex) return false;
+  const expected = Buffer.from(hashHex, 'hex');
   const hash = crypto.scryptSync(password, Buffer.from(saltHex, 'hex'), 64);
-  return crypto.timingSafeEqual(hash, Buffer.from(hashHex, 'hex'));
+  // timingSafeEqual throws on a length mismatch (a damaged stored hash would turn every login into a 500).
+  return expected.length === hash.length && crypto.timingSafeEqual(hash, expected);
 }
 
 export function createAuthSession(res: Response, userId: string): string {
   const token = crypto.randomBytes(32).toString('hex');
   const now = Date.now();
   const expires = now + SESSION_DAYS * 864e5;
+  db.prepare('DELETE FROM auth_sessions WHERE expires_at <= ?').run(now); // expired sign-ins are never used again; don't keep their tokens
   db.prepare('INSERT INTO auth_sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(token, userId, now, expires);
   res.cookie(AUTH_COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: config.publicUrl.startsWith('https://'), maxAge: SESSION_DAYS * 864e5, path: '/' });
   return token;

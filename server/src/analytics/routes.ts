@@ -1,10 +1,12 @@
 // Analytics API (see docs/API.md → "Analytics").
+import crypto from 'node:crypto';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import type { TaskOutcome } from '@thinkaloud/shared';
 import { newId } from '@thinkaloud/shared';
 import { db, json, tx } from '../db.ts';
 import { assertChildAccess, assertStudyAccess, requireUser } from '../lib/auth.ts';
+import { rateLimit } from '../lib/guards.ts';
 import { HttpError, parse } from '../lib/http.ts';
 import { answerFromRow, taskResultFromRow, variantFromRow, type Row } from '../lib/repo.ts';
 import { refreshCompletionScore } from '../lib/taskScore.ts';
@@ -14,6 +16,7 @@ import { audioTracks, deleteSessionFiles, hasReplay, readPoints, readReplay, sen
 import { computeHeatmap, type HeatKind } from './heatmap.ts';
 import { latestSynthesis, runSynthesis } from './synthesis.ts';
 import { exportRows, participantColumns, toCsv, type ExportTable } from './export.ts';
+import { sessionObservations } from './observations.ts';
 
 export const analyticsRouter = Router();
 
@@ -124,8 +127,86 @@ analyticsRouter.get('/studies/:id/export', requireUser, (req, res) => {
 
 // ── Session-level ───────────────────────────────────────────────────────────
 
-analyticsRouter.get('/sessions/:sid', requireUser, (req, res) => {
-  const row = assertChildAccess(req, 'sessions', sid(req));
+/**
+ * Read access to one session: its study's owner, or anyone presenting the session's share token
+ * (`?share=`). Share viewers are read-only: only the four GET routes below accept the token.
+ */
+function readableSession(req: Request): { row: Row; shared: boolean } {
+  const token = typeof req.query.share === 'string' ? req.query.share : '';
+  if (token) {
+    const share = db.prepare('SELECT session_id FROM session_shares WHERE token = ?').get(token) as Row | undefined;
+    const row = share && share.session_id === sid(req) ? (db.prepare('SELECT * FROM sessions WHERE id = ?').get(sid(req)) as Row | undefined) : undefined;
+    if (!row) throw new HttpError(404, 'This link is no longer available');
+    return { row, shared: true };
+  }
+  if (!req.user) throw new HttpError(401, 'Not signed in');
+  return { row: assertChildAccess(req, 'sessions', sid(req)) as Row, shared: false };
+}
+
+/** Resolve a share link to its session (the page then loads it with `?share=`). */
+analyticsRouter.get('/share/:token', rateLimit({ windowMs: 60_000, max: 120 }), (req, res) => {
+  const share = db.prepare('SELECT session_id FROM session_shares WHERE token = ?').get(String(req.params.token)) as Row | undefined;
+  if (!share) throw new HttpError(404, 'This link is no longer available');
+  res.json({ sessionId: String(share.session_id) });
+});
+
+/** Create (or return) the session's share link. */
+analyticsRouter.post('/sessions/:sid/share', requireUser, (req, res) => {
+  assertChildAccess(req, 'sessions', sid(req));
+  let row = db.prepare('SELECT token FROM session_shares WHERE session_id = ?').get(sid(req)) as Row | undefined;
+  if (!row) {
+    row = { token: crypto.randomBytes(18).toString('base64url') };
+    db.prepare('INSERT INTO session_shares (token, session_id, created_by, created_at) VALUES (?, ?, ?, ?)').run(String(row.token), sid(req), req.user!.id, Date.now());
+  }
+  res.json({ token: String(row.token) });
+});
+
+// ── Continue link: lets the participant pick an unfinished session back up in any browser ──
+
+const resumeLinkTtlMs = () => (Number(process.env.RESUME_LINK_TTL_HOURS) || 72) * 3_600_000;
+
+function resumeLinkFor(sessionId: string): { token: string; linkToken: string; expiresAt: number } | null {
+  const r = db
+    .prepare('SELECT r.token, r.expires_at, l.token AS link_token FROM session_resume_links r JOIN sessions s ON s.id = r.session_id JOIN links l ON l.id = s.link_id WHERE r.session_id = ?')
+    .get(sessionId) as Row | undefined;
+  if (!r || Number(r.expires_at) <= Date.now()) return null;
+  return { token: String(r.token), linkToken: String(r.link_token), expiresAt: Number(r.expires_at) };
+}
+
+/** Create (or return) the session's continue link. Only an unfinished, real (non-preview) session has one. */
+analyticsRouter.post('/sessions/:sid/resume-link', requireUser, (req, res) => {
+  const row = assertChildAccess(req, 'sessions', sid(req)) as Row;
+  if (row.status === 'completed' || row.status === 'abandoned' || row.status === 'withdrawn') throw new HttpError(409, 'This session has ended, so it cannot be continued');
+  if (!row.link_id || !row.consent || Number(row.preview)) throw new HttpError(409, 'This session cannot be continued');
+  let link = resumeLinkFor(sid(req));
+  if (!link) {
+    db.prepare('DELETE FROM session_resume_links WHERE session_id = ?').run(sid(req));
+    db.prepare('INSERT INTO session_resume_links (token, session_id, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?)').run(
+      crypto.randomBytes(18).toString('base64url'), sid(req), req.user!.id, Date.now(), Date.now() + resumeLinkTtlMs(),
+    );
+    link = resumeLinkFor(sid(req));
+  }
+  if (!link) throw new HttpError(409, 'This session cannot be continued');
+  res.json(link);
+});
+
+/** Turn the continue link off; the old link stops working at once. */
+analyticsRouter.delete('/sessions/:sid/resume-link', requireUser, (req, res) => {
+  assertChildAccess(req, 'sessions', sid(req));
+  db.prepare('DELETE FROM session_resume_links WHERE session_id = ?').run(sid(req));
+  res.json({ ok: true });
+});
+
+/** Turn the share link off; the old link stops working at once. */
+analyticsRouter.delete('/sessions/:sid/share', requireUser, (req, res) => {
+  assertChildAccess(req, 'sessions', sid(req));
+  db.prepare('DELETE FROM session_shares WHERE session_id = ?').run(sid(req));
+  res.json({ ok: true });
+});
+
+analyticsRouter.get('/sessions/:sid', (req, res) => {
+  const { row, shared } = readableSession(req);
+  const shareRow = shared ? undefined : (db.prepare('SELECT token FROM session_shares WHERE session_id = ?').get(sid(req)) as Row | undefined);
   const s = loadSession(sid(req))!;
   const variant = db.prepare('SELECT * FROM variants WHERE id = ?').get(String(row.variant_id)) as Row | undefined;
   const taskResults = (db.prepare('SELECT * FROM task_results WHERE session_id = ?').all(sid(req)) as Row[]).map(taskResultFromRow);
@@ -143,7 +224,8 @@ analyticsRouter.get('/sessions/:sid', requireUser, (req, res) => {
   );
   const i = ordered.indexOf(sid(req));
   res.json({
-    session: { ...s.session, preview: s.preview },
+    // A shared link never carries what the participant typed about themselves (name, email, …).
+    session: { ...s.session, preview: s.preview, ...(shared ? { participantInfo: null } : {}) },
     effectiveStatus: s.effectiveStatus,
     variantName: variant ? String(variant.name) : null,
     steps: s.steps,
@@ -157,25 +239,31 @@ analyticsRouter.get('/sessions/:sid', requireUser, (req, res) => {
     hasReplay: hasReplay(sid(req)),
     audioTracks: audioTracks(sid(req)),
     pointBatches: { mouse: pointCounts.mouse ?? 0, gaze: pointCounts.gaze ?? 0 },
-    participantFields: participantColumns(String(row.study_id), [s.session.consent?.fields]),
-    prevSessionId: i > 0 ? ordered[i - 1] : null,
-    nextSessionId: i >= 0 && i < ordered.length - 1 ? ordered[i + 1] : null,
+    participantFields: shared ? [] : participantColumns(String(row.study_id), [s.session.consent?.fields]),
+    // Observation checklist of this session (empty when its protocol has none).
+    observations: sessionObservations(s.protocol?.observations, s.steps, events),
+    prevSessionId: !shared && i > 0 ? ordered[i - 1] : null,
+    nextSessionId: !shared && i >= 0 && i < ordered.length - 1 ? ordered[i + 1] : null,
+    shared,
+    shareToken: shareRow ? String(shareRow.token) : null,
+    resumeLink: shared ? null : resumeLinkFor(sid(req)),
+    canResume: !shared && !Number(row.preview) && Boolean(row.link_id) && Boolean(row.consent) && !['completed', 'abandoned', 'withdrawn'].includes(String(row.status)),
   });
 });
 
-analyticsRouter.get('/sessions/:sid/replay', requireUser, (req, res) => {
-  assertChildAccess(req, 'sessions', sid(req));
+analyticsRouter.get('/sessions/:sid/replay', (req, res) => {
+  readableSession(req);
   res.setHeader('Cache-Control', 'private, max-age=30');
   res.json(readReplay(sid(req)));
 });
 
-analyticsRouter.get('/sessions/:sid/audio', requireUser, (req, res) => {
-  assertChildAccess(req, 'sessions', sid(req));
+analyticsRouter.get('/sessions/:sid/audio', (req, res) => {
+  readableSession(req);
   sendAudio(req, res, sid(req), String(req.query.track ?? 'mixed'));
 });
 
-analyticsRouter.get('/sessions/:sid/points', requireUser, (req, res) => {
-  assertChildAccess(req, 'sessions', sid(req));
+analyticsRouter.get('/sessions/:sid/points', (req, res) => {
+  readableSession(req);
   const kind = req.query.kind === 'gaze' ? 'gaze' : 'mouse';
   res.json({ kind, points: readPoints(sid(req), kind) });
 });
@@ -218,7 +306,11 @@ analyticsRouter.put('/sessions/:sid/tasks/:stepId', requireUser, (req, res) => {
   res.json({ taskResult: taskResultFromRow(r) });
 });
 
-const NoteBody = z.object({ t: z.number().min(0), text: z.string().trim().min(1).max(5000), tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]) });
+const noteTags = z.array(z.string().trim().min(1).max(40)).max(20);
+const noteFields = { t: z.number().min(0), text: z.string().trim().min(1).max(5000) };
+const NoteBody = z.object({ ...noteFields, tags: noteTags.default([]) });
+/** PATCH: only the fields sent change. (NoteBody.partial() would still apply `tags: []` and wipe the tags on every edit.) */
+export const NotePatchBody = z.object({ ...noteFields, tags: noteTags }).partial();
 
 analyticsRouter.post('/sessions/:sid/notes', requireUser, (req, res) => {
   assertChildAccess(req, 'sessions', sid(req));
@@ -241,11 +333,11 @@ analyticsRouter.patch('/notes/:nid', requireUser, (req, res) => {
   const n = db.prepare('SELECT * FROM notes WHERE id = ?').get(String(req.params.nid)) as Row | undefined;
   if (!n) throw new HttpError(404, 'Note not found');
   assertChildAccess(req, 'sessions', String(n.session_id));
-  const body = parse(NoteBody.partial(), req.body);
+  const body = parse(NotePatchBody, req.body);
   db.prepare('UPDATE notes SET t = COALESCE(?, t), text = COALESCE(?, text), tags = COALESCE(?, tags) WHERE id = ?').run(
-    body.t ?? null,
+    body.t == null ? null : Math.round(body.t),
     body.text ?? null,
-    body.tags ? json.str(body.tags) : null,
+    body.tags ? json.str([...new Set(body.tags.map((t) => t.toLowerCase()))]) : null,
     String(req.params.nid),
   );
   const r = db.prepare('SELECT n.*, u.name AS author_name FROM notes n LEFT JOIN users u ON u.id = n.author_id WHERE n.id = ?').get(String(req.params.nid)) as Row;
@@ -263,7 +355,7 @@ analyticsRouter.delete('/notes/:nid', requireUser, (req, res) => {
 analyticsRouter.delete('/sessions/:sid', requireUser, (req, res) => {
   assertChildAccess(req, 'sessions', sid(req));
   tx(() => {
-    for (const t of ['events', 'task_results', 'answers', 'notes']) db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sid(req));
+    for (const t of ['events', 'task_results', 'answers', 'notes', 'session_shares', 'session_resume_links', 'session_commands']) db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sid(req));
     db.prepare('DELETE FROM sessions WHERE id = ?').run(sid(req));
   });
   deleteSessionFiles(sid(req));

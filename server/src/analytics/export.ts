@@ -3,7 +3,8 @@ import type { Step } from '@thinkaloud/shared';
 import { completionScore, stepQuestions } from '@thinkaloud/shared';
 import { db } from '../db.ts';
 import { eventFromRow, type Row } from '../lib/repo.ts';
-import { loadAnswers, loadMetricEvents, loadSessions, loadTaskResults, loadVariants } from './data.ts';
+import { loadAnswers, loadMetricEvents, loadObservationEvents, loadSessions, loadTaskResults, loadVariants } from './data.ts';
+import { observationCells, sessionObservations } from './observations.ts';
 import { scoreSession, sessionDurationMs, taskBehaviour } from './metrics.ts';
 import { loadConsentForm } from '../routes/consent.ts';
 import type { ParticipantFieldSnapshot, ParticipantValue } from '@thinkaloud/shared';
@@ -72,6 +73,9 @@ export function exportRows(studyId: string, table: ExportTable, opts: { includeP
 
   if (table === 'sessions') {
     const infoCols = participantColumns(studyId, sessions.map((s) => s.session.consent?.fields)).filter((c) => !(opts.excludePii && c.pii));
+    // Observation checklist: two columns per item (obs_<id>, obs_<id>_organic), only when a session has one.
+    const obsIds = [...new Set(sessions.flatMap((s) => (s.protocol?.observations ?? []).map((o) => o.id)))];
+    const obsEvents = obsIds.length ? loadObservationEvents(studyId) : new Map();
     for (const s of sessions) {
       const tr = results.get(s.session.id) ?? [];
       const sc = scoreSession(answers.get(s.session.id) ?? []);
@@ -82,6 +86,7 @@ export function exportRows(studyId: string, table: ExportTable, opts: { includeP
         variantId: s.session.variantId,
         status: s.session.status,
         effectiveStatus: s.effectiveStatus,
+        endedEarly: Boolean(s.session.endedEarly),
         preview: s.preview,
         createdAt: iso(s.session.createdAt),
         startedAt: iso(s.session.startedAt),
@@ -109,6 +114,7 @@ export function exportRows(studyId: string, table: ExportTable, opts: { includeP
         userAgent: s.session.device?.userAgent ?? null,
         language: s.session.device?.language ?? null,
         urlParams: JSON.stringify(s.session.urlParams ?? {}),
+        ...(obsIds.length ? observationCells(obsIds, sessionObservations(s.protocol?.observations, s.steps, obsEvents.get(s.session.id) ?? [])) : {}),
       });
     }
   } else if (table === 'tasks') {

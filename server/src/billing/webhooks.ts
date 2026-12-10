@@ -52,7 +52,9 @@ export function syncSubscription(sub: Stripe.Subscription, eventCreatedMs: numbe
 
   const items = sub.items?.data ?? [];
   const priceIds = items.map((i) => i.price?.id).filter(Boolean) as string[];
-  const plan = findPlan(sub.metadata?.plan) ?? planForPrices(priceIds);
+  // The prices on the subscription are the truth: metadata.plan is written once at checkout and
+  // goes stale when the customer switches plan in the Stripe portal.
+  const plan = planForPrices(priceIds) ?? findPlan(sub.metadata?.plan);
   const starts = items.map((i) => i.current_period_start).filter((n): n is number => typeof n === 'number');
   const ends = items.map((i) => i.current_period_end).filter((n): n is number => typeof n === 'number');
   updateAccount(userId, {
@@ -94,15 +96,23 @@ function invoiceAccount(inv: Stripe.Invoice): AccountRow | null {
   return acc;
 }
 
-function onInvoicePaid(inv: Stripe.Invoice) {
+/**
+ * Invoice events carry no subscription state of their own, so a late (retried) delivery must not
+ * override what a newer subscription event already applied: an old `invoice.payment_failed`
+ * arriving after the customer paid would put a paying account back into past_due, with a
+ * past_due_since old enough to be past the grace period.
+ */
+const superseded = (acc: AccountRow, createdMs: number) => acc.last_event_at != null && createdMs < acc.last_event_at;
+
+function onInvoicePaid(inv: Stripe.Invoice, createdMs: number) {
   const acc = invoiceAccount(inv);
-  if (!acc) return;
+  if (!acc || superseded(acc, createdMs)) return;
   if (acc.status === 'past_due' || acc.status === 'unpaid') updateAccount(acc.user_id, { status: 'active', past_due_since: null });
 }
 
 function onInvoiceFailed(inv: Stripe.Invoice, createdMs: number) {
   const acc = invoiceAccount(inv);
-  if (!acc) return;
+  if (!acc || superseded(acc, createdMs)) return;
   if (acc.status === 'active' || acc.status === 'trialing' || acc.status === 'past_due') {
     updateAccount(acc.user_id, { status: 'past_due', past_due_since: acc.past_due_since ?? createdMs });
   }
@@ -125,7 +135,7 @@ export async function handleStripeEvent(event: Stripe.Event): Promise<'processed
       break;
     }
     case 'invoice.paid':
-      onInvoicePaid(event.data.object as Stripe.Invoice);
+      onInvoicePaid(event.data.object as Stripe.Invoice, createdMs);
       break;
     case 'invoice.payment_failed':
       onInvoiceFailed(event.data.object as Stripe.Invoice, createdMs);

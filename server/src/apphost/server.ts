@@ -6,6 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import zlib from 'node:zlib';
 import express, { type Request, type Response } from 'express';
 import { db } from '../db.ts';
 import { config } from '../lib/config.ts';
@@ -13,14 +14,24 @@ import { paths } from '../lib/paths.ts';
 import { readMeta } from '../builds/meta.ts';
 import { guardedLookup, isPrivateAddress, privateProxyAllowed, SsrfError } from '../lib/ssrf.ts';
 import { appHostBaseHostname, appHostRouting, appIdFromLabel, hostedAppBase } from './urls.ts';
-import { proxyServerApp, upgradeServerApp } from './serverProxy.ts';
+import { partitionCookie, proxyServerApp, stripCookies, upgradeServerApp } from './serverProxy.ts';
+import { AUTH_COOKIE } from '../lib/auth.ts';
 
 const PROBE_PATH = '/__thinkaloud/probe.js';
 // data-ta-hosted: the probe also disables service workers (they would serve stale builds after a rebuild).
-const PROBE_TAG = `<script src="${PROBE_PATH}" data-ta-hosted></script>`;
+// data-ta-origin: every origin the web app is served from; the probe ignores any other framing page.
+const PROBE_TAG = `<script src="${PROBE_PATH}" data-ta-hosted data-ta-origin="${config.corsOrigins.join(' ')}"></script>`;
 const FRAME_ANCESTORS = process.env.APP_FRAME_ANCESTORS || '*';
 const APP_COOKIE = 'ta_app';
 const APP_ID_RE = /^[a-z]+_[a-z0-9]+$/;
+/**
+ * Cookies that are never forwarded to a hosted app or a proxied site: the app host's own routing
+ * cookie and the platform session. The platform cookie reaches this origin whenever both share a
+ * hostname (path mode on an IP, or a cookie Domain covering the app host): cookies ignore ports.
+ */
+const PRIVATE_COOKIES = [APP_COOKIE, AUTH_COOKIE];
+/** A proxied HTML document is buffered for rewriting; anything larger is refused rather than held in memory. */
+const MAX_PROXY_HTML_BYTES = 16 * 1024 * 1024;
 
 type AppRow = Record<string, unknown>;
 
@@ -109,7 +120,12 @@ function readCookie(req: Request, name: string): string | undefined {
   if (!raw) return undefined;
   for (const part of raw.split(';')) {
     const [k, ...v] = part.trim().split('=');
-    if (k === name) return decodeURIComponent(v.join('='));
+    if (k !== name) continue;
+    try {
+      return decodeURIComponent(v.join('='));
+    } catch {
+      return undefined; // malformed escape: not one of ours
+    }
   }
   return undefined;
 }
@@ -307,9 +323,35 @@ const HOP_HEADERS = new Set([
   'strict-transport-security', 'set-cookie', 'alt-svc', 'cross-origin-opener-policy', 'cross-origin-embedder-policy', 'cross-origin-resource-policy',
 ]);
 
+/**
+ * The upstream URL for a proxied request: always on the app's own origin. The request path is
+ * appended to the origin, never resolved against it: `//other.host/x` or `/\\other.host/x` resolved
+ * as a URL reference would name another host and turn the app host into an open proxy.
+ */
+export function externalUpstream(target: URL, urlPath: string, search: string): URL | undefined {
+  try {
+    const u = new URL(target.origin + (urlPath.startsWith('/') ? urlPath : `/${urlPath}`) + search);
+    return u.origin === target.origin ? u : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 502 after the upstream's headers were already copied onto the response: drop them again (cookies, caching, length). */
+function proxyFailed(res: Response, message: string) {
+  const keep = new Set(['content-security-policy', 'x-content-type-options', 'referrer-policy']);
+  for (const h of res.getHeaderNames()) if (!keep.has(h)) res.removeHeader(h);
+  res.status(502).setHeader('Cache-Control', 'no-store');
+  res.type('text/plain').send(message);
+}
+
 async function proxyExternal(app: AppRow, urlPath: string, search: string, req: Request, res: Response, stripPrefixOf?: string) {
   const target = new URL(String(app.source_url));
-  const upstream = new URL(urlPath + search, target.origin);
+  const upstream = externalUpstream(target, urlPath, search);
+  if (!upstream) {
+    res.status(400).type('text/plain').send('Bad request path');
+    return;
+  }
   const selfBase = hostedAppBase(app.id as string).replace(/\/$/, '');
   // SSRF: IP-literal hosts never hit DNS, so check them here; hostnames are checked at connect time by guardedLookup.
   const bareHost = upstream.hostname.replace(/^\[|\]$/g, '');
@@ -324,10 +366,7 @@ async function proxyExternal(app: AppRow, urlPath: string, search: string, req: 
   }
   headers.host = upstream.host;
   headers['accept-encoding'] = 'identity';
-  const cookie = req.headers.cookie
-    ?.split(';')
-    .filter((c) => c.trim().split('=')[0] !== APP_COOKIE)
-    .join(';');
+  const cookie = stripCookies(req.headers.cookie, PRIVATE_COOKIES);
   if (cookie) headers.cookie = cookie;
   if (headers.origin) headers.origin = target.origin;
   if (headers.referer) headers.referer = target.origin + '/';
@@ -368,15 +407,40 @@ async function proxyExternal(app: AppRow, urlPath: string, search: string, req: 
       cookies.map((c) => {
         let out = c.replace(/;\s*domain=[^;]*/gi, '');
         if (!req.secure) out = out.replace(/;\s*secure/gi, '').replace(/;\s*samesite=none/gi, '; SameSite=Lax');
+        // The proxied site runs in a (usually cross-site) study iframe, where Lax cookies are dropped: same treatment as server apps.
+        else out = partitionCookie(out);
         return out;
       }),
     );
   }
   const ct = String(r.headers['content-type'] || '');
+  // `Accept-Encoding: identity` was requested, but some servers compress anyway.
+  const enc = String(r.headers['content-encoding'] || '').trim().toLowerCase();
   if (ct.includes('text/html') && req.method !== 'HEAD') {
     const chunks: Buffer[] = [];
-    for await (const c of r) chunks.push(c as Buffer);
-    let html = Buffer.concat(chunks).toString('utf8');
+    let size = 0;
+    try {
+      for await (const c of r) {
+        size += (c as Buffer).length;
+        if (size > MAX_PROXY_HTML_BYTES) throw new Error('too large');
+        chunks.push(c as Buffer);
+      }
+    } catch (e) {
+      r.destroy();
+      proxyFailed(res, (e as Error).message === 'too large' ? `The page from ${target.origin} is too large to proxy` : `Could not read the page from ${target.origin}`);
+      return;
+    }
+    let body = Buffer.concat(chunks);
+    try {
+      const max = { maxOutputLength: MAX_PROXY_HTML_BYTES };
+      if (enc === 'gzip' || enc === 'x-gzip') body = zlib.gunzipSync(body, max);
+      else if (enc === 'br') body = zlib.brotliDecompressSync(body, max);
+      else if (enc === 'deflate') body = zlib.inflateSync(body, max);
+    } catch {
+      proxyFailed(res, `Could not decode the page from ${target.origin}`);
+      return;
+    }
+    let html = body.toString('utf8');
     const originRe = new RegExp(target.origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
     const protoRelRe = new RegExp(`(["'(])//${target.host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'g');
     html = html.replace(originRe, selfBase).replace(protoRelRe, `$1${selfBase}`);
@@ -391,6 +455,9 @@ async function proxyExternal(app: AppRow, urlPath: string, search: string, req: 
     res.end();
     return;
   }
+  if (enc && enc !== 'identity') res.setHeader('Content-Encoding', enc); // passed through as sent
+  r.on('error', () => res.destroy());
+  res.on('close', () => r.destroy());
   r.pipe(res);
 }
 
@@ -409,6 +476,7 @@ function serveApp(app: AppRow, urlPath: string, search: string, req: Request, re
       inject: injectProbe,
       statusPage,
       prefix: stripPrefixOf ? `/a/${stripPrefixOf}` : undefined,
+      dropCookies: PRIVATE_COOKIES,
       extraHead: stripPrefixOf ? (html) => withPrefixStrip(html, stripPrefixOf) : undefined,
     });
   }
@@ -418,7 +486,7 @@ function serveApp(app: AppRow, urlPath: string, search: string, req: Request, re
 export function createAppHost() {
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', true);
+  app.set('trust proxy', config.trustProxy); // same policy as the API: only private-network proxies may set X-Forwarded-*
   app.set('etag', false);
 
   app.use((_req, res, next) => {
@@ -491,7 +559,7 @@ export function startAppHost() {
       const label = host !== appHostBaseHostname && host.includes('.') ? host.split('.')[0] : '';
       const row = /^[a-z]+-[a-z0-9]+$/.test(label) ? loadApp(appIdFromLabel(label)) : undefined;
       if (!row || row.status !== 'ready' || !readMeta(row.id as string).server) return void socket.destroy();
-      upgradeServerApp(row.id as string, req, socket, head, req.url || '/');
+      upgradeServerApp(row.id as string, req, socket, head, req.url || '/', PRIVATE_COOKIES);
     } catch {
       socket.destroy();
     }

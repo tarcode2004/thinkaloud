@@ -1,5 +1,19 @@
 const env = process.env;
+
+/**
+ * Express "trust proxy" setting. Only proxies on loopback / private networks (cloudflared, nginx, the
+ * Vite dev proxy, Docker) are trusted by default, so a client cannot forge X-Forwarded-For to pick its
+ * own rate-limit key. TRUST_PROXY overrides: true | false | hop count | comma list of CIDRs / presets.
+ */
+function trustProxy(v: string | undefined): boolean | number | string {
+  const s = (v ?? '').trim();
+  if (!s) return 'loopback, linklocal, uniquelocal';
+  if (/^(true|false)$/i.test(s)) return s.toLowerCase() === 'true';
+  return /^\d+$/.test(s) ? Number(s) : s;
+}
+
 export const config = {
+  trustProxy: trustProxy(env.TRUST_PROXY),
   port: Number(env.PORT || 4000),
   appHostPort: Number(env.APP_HOST_PORT || 4001),
   publicUrl: (env.PUBLIC_URL || `http://localhost:${env.PORT || 4000}`).replace(/\/$/, ''),

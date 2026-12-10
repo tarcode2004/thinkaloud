@@ -50,6 +50,12 @@ export function billingSettings() {
   };
 }
 
+/** Pure: billable whole minutes for a voice session. Any voice use bills at least one minute. */
+export function voiceMinutes(voiceStartedAt: number, endedAt: number, maxMinutes = billingSettings().maxSessionMinutes): number {
+  const ms = Math.max(0, endedAt - voiceStartedAt);
+  return Math.min(Math.max(1, Math.ceil(ms / 60_000)), Math.max(1, maxMinutes));
+}
+
 const PlanSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,40}$/, 'plan id: lowercase letters, digits, - and _'),
   name: z.string().min(1).max(60),

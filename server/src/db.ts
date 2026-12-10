@@ -215,6 +215,86 @@ const MIGRATIONS: string[] = [
   UPDATE task_results SET completion_score = CASE outcome WHEN 'success' THEN 2 WHEN 'partial' THEN 1 ELSE 0 END,
     assistance = '{"general":0,"direct":0}';
   `,
+  /* 9 Indexes for the hot lookups and for foreign-key cascades (SQLite does not index FK child columns) */ `
+  CREATE INDEX IF NOT EXISTS sessions_link ON sessions(link_id);       -- participant-limit count on every link load
+  CREATE INDEX IF NOT EXISTS sessions_variant ON sessions(variant_id); -- balanced variant assignment
+  CREATE INDEX IF NOT EXISTS studies_owner ON studies(owner_id);
+  CREATE INDEX IF NOT EXISTS protocols_study ON protocols(study_id);
+  CREATE INDEX IF NOT EXISTS apps_study ON apps(study_id);
+  CREATE INDEX IF NOT EXISTS variants_study ON variants(study_id);
+  CREATE INDEX IF NOT EXISTS links_study ON links(study_id);
+  CREATE INDEX IF NOT EXISTS notes_session ON notes(session_id);
+  CREATE INDEX IF NOT EXISTS auth_sessions_user ON auth_sessions(user_id);
+  CREATE INDEX IF NOT EXISTS auth_sessions_expiry ON auth_sessions(expires_at);
+  `,
+  /* 10 Voice usage in segments: a session that comes back after its usage was recorded (idle sweep) is billed again
+        for the new stretch. UNIQUE(session_id, kind) becomes UNIQUE(session_id, kind, segment); SQLite cannot alter a
+        table constraint, so the table is rebuilt (rows keep their ids: they are Stripe idempotency keys). */ `
+  CREATE TABLE usage_events_v2 (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    session_id TEXT,
+    kind TEXT NOT NULL,
+    quantity REAL NOT NULL,
+    at INTEGER NOT NULL,
+    reported_at INTEGER,
+    skipped TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at INTEGER,
+    last_error TEXT,
+    segment INTEGER NOT NULL DEFAULT 0,                  -- sessions.voice_segment the row bills
+    UNIQUE (session_id, kind, segment)
+  );
+  INSERT INTO usage_events_v2 (id, user_id, session_id, kind, quantity, at, reported_at, skipped, attempts, next_attempt_at, last_error)
+    SELECT id, user_id, session_id, kind, quantity, at, reported_at, skipped, attempts, next_attempt_at, last_error FROM usage_events;
+  DROP TABLE usage_events;
+  ALTER TABLE usage_events_v2 RENAME TO usage_events;
+  CREATE INDEX usage_events_pending ON usage_events(reported_at, skipped);
+  CREATE INDEX usage_events_user ON usage_events(user_id, at);
+  ALTER TABLE sessions ADD COLUMN voice_segment INTEGER NOT NULL DEFAULT 0; -- current metered stretch; voice_started_at is its start
+  `,
+  // 11 — view-only share links for one session (anyone with the link; revocable)
+  `
+  CREATE TABLE session_shares (
+    token TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL UNIQUE,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  `,
+  // 12 — "Finish early": the participant ended a session before its last step and kept the data (status stays 'completed')
+  `ALTER TABLE sessions ADD COLUMN ended_early INTEGER NOT NULL DEFAULT 0;`,
+  // 13 — personal "continue" links: let a participant pick an unfinished session back up in any browser
+  `
+  CREATE TABLE session_resume_links (
+    token TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL UNIQUE,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  `,
+  // 14 — assign a variant from the participant's own ranking (e.g. the topic they know "middle" well)
+  `
+  ALTER TABLE studies ADD COLUMN assignment TEXT;  -- AssignmentRule JSON, null = balanced random
+  ALTER TABLE sessions ADD COLUMN assignment TEXT; -- SessionAssignment JSON
+  `,
+  // 15 — human-moderated sessions: a link mode, the study's moderator-console link, and the command
+  //      queue from the console to the participant's page
+  `
+  ALTER TABLE links ADD COLUMN mode TEXT NOT NULL DEFAULT 'ai';        -- 'ai' | 'moderated'
+  ALTER TABLE sessions ADD COLUMN moderated INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE studies ADD COLUMN moderator_token TEXT;
+  CREATE UNIQUE INDEX studies_moderator_token ON studies(moderator_token) WHERE moderator_token IS NOT NULL;
+  CREATE TABLE session_commands (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    command TEXT NOT NULL,             -- ModeratorCommand JSON
+    created_at INTEGER NOT NULL,
+    delivered_at INTEGER
+  );
+  CREATE INDEX session_commands_session ON session_commands(session_id, id);
+  `,
 ];
 
 db.exec('CREATE TABLE IF NOT EXISTS _migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)');

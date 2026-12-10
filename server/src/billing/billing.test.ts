@@ -340,6 +340,27 @@ test('checkout.session.completed activates a trial; events are applied once; sta
   assert.equal((await owner('POST', '/api/billing/checkout', { planId: 'starter' })).status, 409);
 });
 
+test('sessions still running count towards the trial allowance (usage is only recorded when they end)', async () => {
+  assert.equal((await owner('PATCH', `/api/studies/${studyId}`, { status: 'live' })).status, 200);
+  assert.equal(account.inFlightMinutes(userId), 0);
+  const s = await voiceSession(2.5); // voice running for 2.5 min, nothing recorded yet
+  assert.equal(usageRows().length, 0);
+  assert.equal(account.inFlightMinutes(userId), 3);
+  let ov = (await owner('GET', '/api/billing')).json;
+  assert.equal(ov.blockReason, 'trial_minutes_used', 'the 3 trial minutes are spoken for');
+  assert.equal(ov.usage.trialMinutesUsed, 0, 'reported usage stays the recorded figure');
+  assert.equal((await startSession()).status, 409, 'no second session alongside it');
+  // A conversation in progress is never cut off: its reconnect still gets a token, and what it uses is billed.
+  const again = await s.who('POST', `/api/p/sessions/${s.id}/realtime-token`, {}, s.h);
+  assert.equal(again.status, 200);
+  // Previews never count.
+  db.prepare('UPDATE sessions SET preview = 1 WHERE id = ?').run(s.id);
+  assert.equal(account.inFlightMinutes(userId), 0);
+  db.prepare('DELETE FROM sessions WHERE id = ?').run(s.id);
+  ov = (await owner('GET', '/api/billing')).json;
+  assert.equal(ov.canRunSessions, true);
+});
+
 test('trial usage is recorded once per session, not sent to Stripe, and trial minutes are enforced', async () => {
   assert.equal((await owner('PATCH', `/api/studies/${studyId}`, { status: 'live' })).status, 200);
   const s = await voiceSession(1.5);
@@ -451,14 +472,106 @@ test('payment failure: grace period, then blocked; invoice.paid restores', async
   assert.equal(ov.canRunSessions, true);
 });
 
-test('spend cap: validated, blocks new sessions, and a running session is not cut off', async () => {
+test('a late invoice.payment_failed cannot undo a newer subscription state', async () => {
+  const invoice = { id: 'in_late', object: 'invoice', customer: 'cus_owner', parent: { subscription_details: { subscription: 'sub_1' } } };
+  assert.equal((await sendEvent('customer.subscription.updated', subscription(userId, 'active'))).status, 200);
+  // Stripe retries failed deliveries for days: this one was created an hour before the state above.
+  const late = await sendEvent('invoice.payment_failed', invoice, { created: now() - 3600 });
+  assert.equal(late.status, 200);
+  let ov = (await owner('GET', '/api/billing')).json;
+  assert.equal(ov.status, 'active');
+  assert.equal(ov.graceEndsAt, null);
+  assert.equal(ov.canRunSessions, true);
+  // Likewise an old invoice.paid does not lift a newer past_due.
+  await sendEvent('customer.subscription.updated', subscription(userId, 'past_due'));
+  await sendEvent('invoice.paid', invoice, { created: now() - 3600 });
+  assert.equal((await owner('GET', '/api/billing')).json.status, 'past_due');
+  await sendEvent('customer.subscription.updated', subscription(userId, 'active'));
+  ov = (await owner('GET', '/api/billing')).json;
+  assert.equal(ov.status, 'active');
+  assert.equal(ov.graceEndsAt, null);
+});
+
+test('the plan follows the prices on the subscription, not the metadata written at checkout', async () => {
+  const period = { current_period_start: now() - 3600, current_period_end: now() + 30 * 86400 };
+  // Switched to Team in the Stripe portal: metadata.plan still says "starter".
+  await sendEvent('customer.subscription.updated', subscription(userId, 'active', { items: { data: [{ price: { id: 'price_base_t' }, ...period }, { price: { id: 'price_meter_t' }, ...period }] } }));
+  let ov = (await owner('GET', '/api/billing')).json;
+  assert.equal(ov.plan.id, 'team');
+  assert.equal(ov.usage.includedMinutes, 100);
+  // Unknown prices: fall back to the metadata.
+  await sendEvent('customer.subscription.updated', subscription(userId, 'active', { items: { data: [{ price: { id: 'price_unknown' }, ...period }] } }));
+  assert.equal((await owner('GET', '/api/billing')).json.plan.id, 'starter');
+  await sendEvent('customer.subscription.updated', subscription(userId, 'active'));
+  ov = (await owner('GET', '/api/billing')).json;
+  assert.equal(ov.plan.id, 'starter');
+});
+
+test('voice after the idle sweep is billed as a new segment, and a mint after the sweep needs the entitlement', async () => {
+  const before = (await owner('GET', '/api/billing')).json.usage.minutesUsed as number;
+  const s = await voiceSession();
+  const t0 = Date.now();
+  const idleSince = t0 - 50 * 60_000;
+  // 6 minutes of voice, then nothing for 50 minutes: the sweep records them once.
+  db.prepare('UPDATE sessions SET voice_started_at = ?, voice_last_seen_at = ? WHERE id = ?').run(idleSince - 6 * 60_000, idleSince, s.id);
+  assert.equal(usage.sweepUnbilledSessions(t0), 1);
+  const rowsOf = () => usageRows().filter((u) => u.session_id === s.id);
+  assert.deepEqual(rowsOf().map((u) => [u.segment, u.quantity]), [[0, 6]]);
+  assert.equal(account.inFlightMinutes(userId), 0);
+  // Uploads alone (no voice connection) do not open a segment.
+  usage.touchVoice(s.id);
+  assert.equal(usage.sweepUnbilledSessions(), 0);
+
+  // The participant comes back (resume / reconnect): the mint opens segment 1, starting now.
+  const mint = await s.who('POST', `/api/p/sessions/${s.id}/realtime-token`, {}, s.h);
+  assert.equal(mint.status, 200, JSON.stringify(mint.json));
+  let ses = db.prepare('SELECT voice_segment, voice_started_at FROM sessions WHERE id = ?').get(s.id) as any;
+  assert.equal(ses.voice_segment, 1);
+  assert.ok(ses.voice_started_at >= t0, 'the idle gap is not billed');
+  assert.equal(account.inFlightMinutes(userId), 1, 'the new stretch counts towards allowance and spend cap while it runs');
+  // A reconnect inside the open segment does not open another one.
+  assert.equal((await s.who('POST', `/api/p/sessions/${s.id}/realtime-token`, {}, s.h)).status, 200);
+  assert.equal((db.prepare('SELECT voice_segment FROM sessions WHERE id = ?').get(s.id) as any).voice_segment, 1);
+  assert.equal(usage.sweepUnbilledSessions(), 0, 'not idle yet');
+
+  // 3.5 more minutes of voice, then the session completes: a second usage row, never a rewrite of the first.
+  db.prepare('UPDATE sessions SET voice_started_at = ? WHERE id = ?').run(Date.now() - 3.5 * 60_000, s.id);
+  assert.equal((await s.who('POST', `/api/p/sessions/${s.id}/complete`, { status: 'completed' }, s.h)).status, 200);
+  await s.who('POST', `/api/p/sessions/${s.id}/complete`, { status: 'completed' }, s.h);
+  assert.equal(usage.recordSessionUsage(s.id), null, 'each segment is recorded once');
+  assert.deepEqual(rowsOf().map((u) => [u.segment, u.quantity]), [[0, 6], [1, 4]]);
+  assert.equal(new Set(rowsOf().map((u) => u.id)).size, 2, 'own ids: own Stripe meter events');
+  const ov = (await owner('GET', '/api/billing')).json;
+  assert.equal(ov.usage.minutesUsed, before + 10);
+  // Both rows are reported to Stripe, each under its own idempotency key.
+  const sentBefore = calls.filter((c) => c.method === 'billing.meterEvents.create').length;
+  assert.equal((await reporter.reportPendingUsage(Date.now() + 1000)).sent >= 2, true);
+  const ids = calls.filter((c) => c.method === 'billing.meterEvents.create').slice(sentBefore).map((c) => (c.args as any[])[0].identifier);
+  for (const u of rowsOf()) assert.ok(ids.includes(u.id));
+
+  // After the sweep, a mint is refused when the plan no longer allows sessions — the minutes are impossible, not free.
+  const s2 = await voiceSession();
+  const idle2 = Date.now() - 40 * 60_000;
+  db.prepare('UPDATE sessions SET voice_started_at = ?, voice_last_seen_at = ? WHERE id = ?').run(idle2 - 60_000, idle2, s2.id);
+  assert.equal(usage.sweepUnbilledSessions(), 1);
+  assert.equal((await owner('PATCH', '/api/billing/settings', { spendCapCents: 4900 })).json.blockReason, 'spend_cap');
+  const refused = await s2.who('POST', `/api/p/sessions/${s2.id}/realtime-token`, {}, s2.h);
+  assert.equal(refused.status, 409);
+  assert.equal((db.prepare('SELECT voice_segment FROM sessions WHERE id = ?').get(s2.id) as any).voice_segment, 0, 'no segment is opened by a refused mint');
+  assert.equal((await owner('PATCH', '/api/billing/settings', { spendCapCents: null })).json.canRunSessions, true);
+  assert.equal((await s2.who('POST', `/api/p/sessions/${s2.id}/realtime-token`, {}, s2.h)).status, 200);
+  await s2.who('POST', `/api/p/sessions/${s2.id}/complete`, { status: 'completed' }, s2.h);
+  assert.deepEqual(usageRows().filter((u) => u.session_id === s2.id).map((u) => u.segment), [0, 1]);
+});
+
+test('spend cap: validated, blocks new sessions; a running session keeps its voice', async () => {
   const running = await voiceSession();
   assert.equal((await owner('PATCH', '/api/billing/settings', { spendCapCents: 100 })).status, 400);
   const set = await owner('PATCH', '/api/billing/settings', { spendCapCents: 4900 });
   assert.equal(set.status, 200);
   assert.equal(set.json.blockReason, 'spend_cap');
   assert.equal((await startSession()).status, 409);
-  // Reconnect of a session whose voice already started still works.
+  // A reconnect of a session whose voice is already running is not cut off.
   assert.equal((await running.who('POST', `/api/p/sessions/${running.id}/realtime-token`, {}, running.h)).status, 200);
   assert.equal((await owner('PATCH', '/api/billing/settings', { spendCapCents: null })).json.canRunSessions, true);
 });

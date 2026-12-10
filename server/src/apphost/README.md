@@ -74,7 +74,14 @@ port, preserve the `Host` header, and set `APP_HOST_URL=https://apps.example.com
   best-effort reverse proxy on the app's own subdomain:
   - It removes `X-Frame-Options`, the upstream CSP headers and `<meta>` CSP tags.
   - It rewrites absolute links to the upstream origin, `Location` headers, and the cookie `Domain`.
-  - It injects the probe.
+    On https, upstream cookies are made `SameSite=None; Secure; Partitioned`, as for server apps.
+  - It injects the probe. The HTML document is buffered for this (16 MB limit, then 502); a
+    document the upstream compressed despite `Accept-Encoding: identity` is decoded first.
+  - Every request goes to the app's own origin: the request path is appended to it, so
+    `//other.host/x` cannot name another host.
+  - The platform session cookie (`ta_auth`) and the routing cookie (`ta_app`) are never forwarded,
+    to proxied sites or to server apps. They reach the app host whenever it shares a hostname with
+    the platform (path mode on an IP address): cookies are not separated by port.
   - It will not work for sites that check `Origin` strictly, use absolute URLs built in JS, or
     depend on OAuth redirects.
 
@@ -99,9 +106,12 @@ Apps that cannot be a static export run as a long-lived server:
 - Build settings can force it: `mode: 'server'` (with `startCommand`) or `mode: 'static'`.
 - **Runtime:** after the build, the source tree (with `node_modules`) stays in `DATA_DIR/apps/<id>/source`.
   A container `ta-app-<id>` runs it (`docker run -d --restart unless-stopped`, host uid, `--cap-drop ALL`,
-  `no-new-privileges`, `RUN_MEMORY` (1g), `RUN_CPUS` (1), `--pids-limit 1024`) with the port published only on
-  `127.0.0.1:<random>`. The researcher's env vars are passed at runtime too. With `BUILD_MODE=local`
-  it is a detached child process on a free port.
+  `no-new-privileges`, `RUN_MEMORY` (1g), `RUN_CPUS` (1), `--pids-limit 1024`) on the isolated network
+  (see Network isolation): no port is published, and the app host reaches port 3000 through the egress
+  gateway's ingress tunnel. With `BUILD_NETWORK_ISOLATION=off` the port is published on
+  `127.0.0.1:<random>` instead. A container created under the other setting is recreated the next time
+  it is started. The researcher's env vars are passed at runtime too (through `--env-file`,
+  see Build settings). With `BUILD_MODE=local` it is a detached child process on a free port.
 - The build turns `ready` only once the server answers HTTP (`RUN_START_TIMEOUT_MS`, 180 s).
 - **Lifecycle:** containers are (re)started lazily when the API server boots (staggered) and on the
   first request. Until then the app host answers page loads with a self-refreshing "Starting the app…"
@@ -117,6 +127,85 @@ Apps that cannot be a static export run as a long-lived server:
 - The probe's host-driven `navigate` uses `window.next.router.push()` when present. A synthetic
   `popstate` would make the Next app router restore the previous page.
 
+
+## Network isolation
+
+Build containers and server-app containers run untrusted code. On Docker's default bridge they could
+reach every service on the host (the platform API, databases, model servers), the LAN and cloud
+metadata (`169.254.169.254`). With `BUILD_MODE=docker` they are therefore attached to one dedicated
+network, set up by `builds/network.ts` without root or firewall changes:
+
+```
+docker network create --internal -o com.docker.network.bridge.gateway_mode_ipv4=isolated \
+  --subnet <picked by Docker> --ip-range <upper half> --label thinkaloud.sandbox=1 ta-sandbox
+```
+
+- `--internal`: no NAT and no default route. Private, LAN, metadata and public addresses are all
+  `ENETUNREACH` from inside.
+- `gateway_mode_ipv4=isolated`: the host gets no address on the bridge. With plain `--internal`
+  (checked on Docker 29.2) a container can still open `http://<bridge address>:4000` and reach any
+  host service that listens on `0.0.0.0`. The network is IPv4 only; containers get no IPv6 address.
+- The price: the host cannot open connections into the network either, and Docker does not publish
+  ports of internal networks. Hence the ingress tunnel below.
+
+**Egress gateway** (`builds/egressGateway.mjs`, container `ta-sandbox-egress`): the only way out. It
+is attached to `ta-sandbox` at a fixed address (subnet base + 2) and to Docker's `bridge`. It is
+plain Node (built-ins only); the server passes the file's text to `node -e` in a stock `node:22`
+image, running as `nobody`, read-only, `--cap-drop ALL`, 256 MB. It offers, on the sandbox side only:
+
+| Listener | For | How the target is chosen |
+|---|---|---|
+| `:3128` HTTP proxy (`CONNECT`, plain `http://`) | npm, pnpm, yarn, bun, git, curl, corepack and anything else that honours `HTTP(S)_PROXY`; any port except 25 | the `CONNECT` target / request URL |
+| `:53` DNS + `:443` + `:80` (transparent) | tools that ignore proxy settings (Node's `fetch`, many SDKs and binaries) | DNS answers every existing name with the gateway's own address; the connection is then routed by TLS SNI (not decrypted) or by the `Host` header, to port 443 / 80 of the real host |
+
+Containers get `--network ta-sandbox --dns <gateway>` and the proxy variables (`HTTP_PROXY`,
+`HTTPS_PROXY`, `NO_PROXY`, lower-case forms, `npm_config_proxy`, `npm_config_https_proxy`,
+`YARN_HTTP_PROXY`, `YARN_HTTPS_PROXY`); researcher env vars override them.
+
+Every outbound name is resolved in the gateway, once, and the connection goes to the address that
+was checked, so DNS rebinding cannot swap in another address. A target is refused when it is, or any
+of its DNS records is, loopback, RFC 1918, link-local / metadata, CGNAT, multicast, reserved or
+documentation space, IPv6 loopback / ULA / link-local, or an IPv4 address of those kinds embedded in
+IPv6 (mapped, compatible, NAT64, 6to4, Teredo). `localhost` and container names are refused too.
+Refusals answer `403 ThinkAloud egress proxy: …` (proxy, `:80`) or close the connection (`:443`), and
+are logged: `docker logs ta-sandbox-egress`.
+
+**Ingress tunnel:** the gateway publishes one port on the host's `127.0.0.1`. The app host opens a
+connection, sends `TA1 <token> <container name> 3000\n` and then speaks HTTP / WebSocket as usual
+(`runtime.ts`: `connectRuntime`, `runtimeRequestOptions`). The gateway only connects to other
+addresses inside the sandbox subnet, and only for the random token it was created with. The listener
+is bound to the gateway's outside interface, so sandboxed containers cannot use it.
+
+**Lifecycle:** `ensureSandbox()` runs before every build container and every server-app start. It
+creates the network and the gateway if missing, reuses them if they are healthy (two `docker inspect`
+calls; this is also what happens after a server restart), and replaces a gateway that is stopped,
+unhealthy or was started from an older version of the script. The gateway's address is fixed, so
+running containers keep working across a replacement. The gateway has `--restart unless-stopped`.
+Nothing is created per build, so there is nothing to leak. A network or container with these names
+that does not carry ThinkAloud's label is never removed; setup fails with a message instead.
+
+**Fail closed:** if the network or gateway cannot be set up (Docker too old for the `isolated`
+gateway mode, name taken, image missing and not pullable), the build fails with "Could not set up
+the isolated build network…" and a server app does not start. Nothing falls back to the default bridge.
+
+**Settings:** `BUILD_NETWORK_ISOLATION=off` is the escape hatch: containers run on Docker's default
+bridge, as before (the build log says so). `BUILD_NETWORK_NAME` (`ta-sandbox`), `BUILD_NETWORK_SUBNET`
+(Docker's choice), `BUILD_EGRESS_IMAGE` (`node:22`), `BUILD_EGRESS_NETWORK` (`bridge`).
+With `BUILD_MODE=local` there is no isolation at all.
+
+**What is not covered:**
+
+- Raw TCP/UDP that is neither HTTP(S) on 80/443 nor sent through the proxy does not get out: database
+  drivers (Postgres, MySQL, MongoDB, Redis), SMTP, `git://`, SSH (`git@…` dependencies inside
+  `package.json`), QUIC, and TLS without SNI. HTTPS on a non-standard port works only for
+  proxy-aware clients. DNS answers only A records (no SRV/TXT/MX).
+- Containers on the sandbox network can reach each other (one shared network). A server app can
+  open another app's port 3000. That was also true on the default bridge.
+- The gateway does not rate-limit or meter traffic, and allows any public destination.
+- A host with a public address on one of its own interfaces is still reachable at that address, like
+  any other public host.
+- The `git clone` of a git source runs on the host, not in a container; it has its own SSRF check.
+
 ## Build pipeline (`server/src/builds`)
 
 `POST /api/studies/:id/apps` stores the zip in `DATA_DIR/apps/<id>/upload.zip` and queues a build.
@@ -128,7 +217,11 @@ At most 2 builds run at once. Builds that were interrupted are resumed when the 
    - Skipped (and not counted towards the limits): `node_modules`, `.git`, `.next`, `.expo`, `.turbo`,
      `.cache` and `__MACOSX` entries. Uploads up to `MAX_UPLOAD_MB` (1024).
    - Git sources: `git clone --depth 1 --single-branch [--branch]`. Only http(s) URLs are accepted,
-     the `file:` protocol is disabled, and symlinks are disabled.
+     the `file:` protocol is disabled, and symlinks are disabled. The clone runs on the host, so it
+     ignores the server user's git identity (`credential.helper=`, `GIT_CONFIG_GLOBAL=/dev/null`),
+     refuses hosts that resolve to private addresses (same guard as the URL proxy,
+     `ALLOW_PRIVATE_PROXY=1` lifts it) and does not follow http redirects. Credentials embedded in
+     the URL are masked in the build log.
 2. **Find the project root:** descend through a single top-level folder, then apply the optional
    `subdir` for monorepos. `subdir` can be sent as a multipart field or a JSON field. Without
    `subdir`, a workspace root (workspaces / `pnpm-workspace.yaml`) with no framework of its own picks
@@ -151,7 +244,10 @@ At most 2 builds run at once. Builds that were interrupted are resumed when the 
    unchanged.
 4. **Build settings** (`meta.json`, `PATCH /api/apps/:id`): `env` (build-time, and runtime for
    server apps), `buildCommand` (replaces the framework build step), `outputDir`, `startCommand`, `mode`,
-   `nodeVersion`. The log names the env keys (never values) and lists public env keys the project
+   `nodeVersion`. Env values reach containers through a `docker run --env-file` (mode 0600, deleted
+   once docker has read it; multi-line values as `-e NAME=value`), never through the docker
+   client's own environment: a variable such as `LD_PRELOAD` or `DOCKER_HOST` must not act on the
+   docker CLI on the host. The log names the env keys (never values) and lists public env keys the project
    references (`VITE_*`, `EXPO_PUBLIC_*`, `NEXT_PUBLIC_*`, `REACT_APP_*` in source and `.env.example`)
    that are not set anywhere. `.env` files in the upload are used as is.
 5. **Node version:** `nodeVersion` setting, else `.nvmrc` / `.node-version` / `.tool-versions` (walking up
@@ -170,17 +266,22 @@ At most 2 builds run at once. Builds that were interrupted are resumed when the 
    - With `BUILD_MODE=docker` (the default), the build runs in a `docker run --rm` container from
      `BUILD_IMAGE` (default `node:22`):
      - It runs as the host uid/gid, with the source mounted at `/workspace`.
-     - It has a shared npm/corepack cache in `DATA_DIR/build-cache`.
+     - It has an npm/corepack/pnpm/bun cache in `DATA_DIR/build-cache/<studyId>`, shared by the
+       apps of one study only (a build is untrusted code; a cache shared across researchers could
+       be poisoned through `$HOME/.npmrc` or the corepack shims).
      - Limits: `--memory 8g --cpus 2 --pids-limit 4096`, `--cap-drop ALL`, `no-new-privileges`.
        (Next.js 15 type checking was OOM-killed at 4g.)
        `BUILD_MEMORY` and `BUILD_CPUS` override the limits.
-     - Network access is on, for package installs.
+     - Network: the isolated network, public internet only (see Network isolation).
    - With `BUILD_MODE=local`, the same script runs in a local `bash` child process.
    - Builds time out after 15 minutes (`BUILD_TIMEOUT_MS`). `BUILD_CONCURRENCY` (2) builds run at once.
+     A rebuild requested while the app is building cancels that build and starts once it has
+     stopped. The log keeps the first `BUILD_LOG_MAX_MB` (20) of output.
    - On failure the log ends with **What to change**: concrete hints for native-only React Native
      modules, missing modules, peer-dependency conflicts, out-of-memory, wrong Node version, type
      errors, missing env vars, SSR-only Next features, `window` used during pre-rendering, timeouts.
-8. **Publish:** the output is copied to `DATA_DIR/apps/<id>/dist` with symlinks dropped. The source
+8. **Publish:** the output is copied to `DATA_DIR/apps/<id>/dist` with symlinks dropped; an output
+   directory that resolves outside the source tree (through a symlink the build created) is refused. The source
    folder is then deleted, and `apps` is updated with `status=ready`, `framework`, `url` and
    `instrumented=1`. On failure, `status=failed` and `error` holds the reason plus the last 30
    log lines. The full log is in `DATA_DIR/apps/<id>/build.log` (`GET /api/apps/:id/log`).

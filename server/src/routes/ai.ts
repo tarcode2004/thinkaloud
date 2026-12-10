@@ -9,6 +9,7 @@ import { requireUser } from '../lib/auth.ts';
 import { config } from '../lib/config.ts';
 import { HttpError, parse } from '../lib/http.ts';
 import { normalizeProtocol } from '../lib/protocolSchema.ts';
+import { fetchPublicText } from '../lib/ssrf.ts';
 
 export const aiRouter = Router();
 aiRouter.use(requireUser);
@@ -371,19 +372,27 @@ const decode = (s: string) =>
   s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, ' ');
 const stripTags = (s: string) => decode(s.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
 
-/** Fetch the app's start page and summarize its structure (title, headings, link paths). Best effort. */
-async function describeApp(url: string): Promise<string | null> {
-  let u: URL;
+/** True for URLs served by this server's own app host (hosted builds), which may be a loopback origin in development. */
+function isAppHostUrl(u: URL): boolean {
   try {
-    u = new URL(url);
+    const base = new URL(config.appHostUrl);
+    return u.protocol === base.protocol && u.port === base.port && (u.hostname === base.hostname || u.hostname.endsWith(`.${base.hostname}`));
   } catch {
-    return null;
+    return false;
   }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+}
+
+/**
+ * Fetch the app's start page and summarize its structure (title, headings, link paths). Best effort.
+ * The URL comes from the researcher, so it goes through the SSRF guard: internal addresses are
+ * refused on every hop (only this server's own app host is exempt) and the body is capped.
+ */
+export async function describeApp(url: string): Promise<string | null> {
   try {
-    const r = await fetch(u, { signal: AbortSignal.timeout(6000), redirect: 'follow', headers: { 'User-Agent': 'ThinkAloud-ProtocolBuilder/1.0' } });
-    if (!r.ok || !(r.headers.get('content-type') ?? '').includes('html')) return null;
-    const html = (await r.text()).slice(0, 1_000_000);
+    const r = await fetchPublicText(url, { timeoutMs: 6000, maxBytes: 1_000_000, headers: { 'User-Agent': 'ThinkAloud-ProtocolBuilder/1.0' }, trusted: isAppHostUrl });
+    if (r.status < 200 || r.status >= 300 || !r.contentType.includes('html')) return null;
+    const u = new URL(r.url);
+    const html = r.text;
     const title = stripTags(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '');
     const desc = decode(html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)/i)?.[1] ?? '');
     const headings = [...html.matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi)].map((m) => stripTags(m[1])).filter(Boolean).slice(0, 25);

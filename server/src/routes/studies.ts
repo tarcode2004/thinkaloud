@@ -10,10 +10,14 @@ import { paths } from '../lib/paths.ts';
 import { normalizeProtocol } from '../lib/protocolSchema.ts';
 import { entitlement } from '../billing/account.ts';
 import { studyReadiness } from '../lib/readiness.ts';
+import { cancelBuild } from '../builds/pipeline.ts';
+import { stopRuntime } from '../builds/runtime.ts';
+import { removeStudyConsentFiles } from './consent.ts';
 import {
   appFromRow,
   linkFromRow,
   linkUrl,
+  moderatorUrl,
   parseProtocol,
   protocolFromRow,
   studyFromRow,
@@ -57,12 +61,12 @@ function insertProtocol(studyId: string, name: string, protocol: unknown) {
   return protocolFromRow(db.prepare('SELECT * FROM protocols WHERE id = ?').get(id) as Row);
 }
 
-function insertLink(studyId: string, l: { name: string; variantId?: string | null; maxParticipants?: number | null; expiresAt?: number | null; redirectUrl?: string | null }) {
+function insertLink(studyId: string, l: { name: string; variantId?: string | null; maxParticipants?: number | null; expiresAt?: number | null; redirectUrl?: string | null; mode?: 'ai' | 'moderated' }) {
   const id = newId('lnk');
   db.prepare(
-    `INSERT INTO links (id, study_id, token, name, variant_id, max_participants, expires_at, redirect_url, active, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-  ).run(id, studyId, newLinkToken(), l.name, l.variantId ?? null, l.maxParticipants ?? null, l.expiresAt ?? null, l.redirectUrl ?? null, Date.now());
+    `INSERT INTO links (id, study_id, token, name, variant_id, max_participants, expires_at, redirect_url, active, created_at, mode)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+  ).run(id, studyId, newLinkToken(), l.name, l.variantId ?? null, l.maxParticipants ?? null, l.expiresAt ?? null, l.redirectUrl ?? null, Date.now(), l.mode === 'moderated' ? 'moderated' : 'ai');
   return db.prepare('SELECT * FROM links WHERE id = ?').get(id) as Row;
 }
 
@@ -147,7 +151,8 @@ studiesRouter.post('/studies', (req, res) => {
 });
 
 studiesRouter.get('/studies/:id', (req, res) => {
-  const study = studyFromRow(assertStudyAccess(req, sid(req)));
+  const row = assertStudyAccess(req, sid(req));
+  const study = studyFromRow(row);
   const all = (sql: string) => db.prepare(sql).all(study.id) as Row[];
   res.json({
     study,
@@ -155,7 +160,22 @@ studiesRouter.get('/studies/:id', (req, res) => {
     apps: all('SELECT * FROM apps WHERE study_id = ? ORDER BY created_at').map(appFromRow),
     variants: all('SELECT * FROM variants WHERE study_id = ? ORDER BY created_at').map(variantFromRow),
     links: all('SELECT * FROM links WHERE study_id = ? ORDER BY created_at').map(linkWithMeta),
+    moderatorUrl: row.moderator_token ? moderatorUrl(String(row.moderator_token)) : null,
   });
+});
+
+// The moderator console link (/m/:token): whoever has it can run and see every session of the study.
+studiesRouter.post('/studies/:id/moderator-link', (req, res) => {
+  const study = assertStudyAccess(req, sid(req));
+  const token = crypto.randomBytes(18).toString('base64url');
+  db.prepare('UPDATE studies SET moderator_token = ? WHERE id = ?').run(token, study.id as string);
+  res.status(201).json({ url: moderatorUrl(token) });
+});
+
+studiesRouter.delete('/studies/:id/moderator-link', (req, res) => {
+  const study = assertStudyAccess(req, sid(req));
+  db.prepare('UPDATE studies SET moderator_token = NULL WHERE id = ?').run(study.id as string);
+  res.json({ ok: true });
 });
 
 const PatchStudy = z.object({
@@ -180,17 +200,19 @@ studiesRouter.patch('/studies/:id', (req, res) => {
   res.json({ study: studyFromRow(db.prepare('SELECT * FROM studies WHERE id = ?').get(row.id as string) as Row) });
 });
 
-studiesRouter.delete('/studies/:id', (req, res) => {
+studiesRouter.delete('/studies/:id', async (req, res) => {
   const row = assertStudyAccess(req, sid(req));
   const sessionIds = (db.prepare('SELECT id FROM sessions WHERE study_id = ?').all(row.id as string) as { id: string }[]).map((r) => r.id);
   const appIds = (db.prepare('SELECT id FROM apps WHERE study_id = ?').all(row.id as string) as { id: string }[]).map((r) => r.id);
+  // Same teardown as DELETE /api/apps/:id: a running build or server-app container must not outlive
+  // its app row (nothing would ever stop it, and a build would write back into a deleted directory).
+  for (const a of appIds) {
+    cancelBuild(a);
+    await stopRuntime(a).catch((e) => console.error(`[studies] could not stop the runtime of ${a}`, e));
+  }
   db.prepare('DELETE FROM studies WHERE id = ?').run(row.id as string);
   removeSessionFiles(sessionIds);
-  try {
-    fs.rmSync(paths.consentDir(row.id as string), { recursive: true, force: true }); // uploaded consent originals
-  } catch {
-    /* nothing stored */
-  }
+  removeStudyConsentFiles(row.id as string); // uploaded consent originals
   for (const a of appIds) fs.rmSync(paths.app(a), { recursive: true, force: true });
   res.json({ ok: true });
 });
@@ -308,6 +330,7 @@ const LinkBody = z.object({
     .preprocess((v) => (typeof v === 'string' && !v.trim() ? null : v), z.string().trim().max(2000).regex(/^https?:\/\/\S+$/i, 'Must be an http(s) URL').nullable())
     .optional(),
   active: z.boolean().optional(),
+  mode: z.enum(['ai', 'moderated']).optional(),
 });
 
 studiesRouter.post('/studies/:id/links', (req, res) => {
@@ -325,13 +348,14 @@ studiesRouter.patch('/links/:lid', (req, res) => {
   if (body.variantId) assertInStudy('variants', body.variantId, row.study_id as string, 'Variant');
   const l = linkFromRow(row);
   const pick = <T,>(v: T | undefined, cur: T) => (v === undefined ? cur : v);
-  db.prepare('UPDATE links SET name = ?, variant_id = ?, max_participants = ?, expires_at = ?, redirect_url = ?, active = ? WHERE id = ?').run(
+  db.prepare('UPDATE links SET name = ?, variant_id = ?, max_participants = ?, expires_at = ?, redirect_url = ?, active = ?, mode = ? WHERE id = ?').run(
     pick(body.name, l.name),
     pick(body.variantId, l.variantId),
     pick(body.maxParticipants, l.maxParticipants),
     pick(body.expiresAt, l.expiresAt),
     pick(body.redirectUrl, l.redirectUrl),
     pick(body.active, l.active) ? 1 : 0,
+    pick(body.mode, l.mode ?? 'ai'),
     l.id,
   );
   touchStudy(l.studyId);
