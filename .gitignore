@@ -23,4 +23,3 @@ examples/crossweave/
 .claude/
 __pycache__/
 .venv/
-openrealtime/models/

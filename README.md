@@ -1,6 +1,10 @@
 # ThinkAloud
 
-**AI-moderated, voice-first usability studies for any web app.**
+**AI-moderated, voice-first usability studies for any web app.** Open source, and it can run entirely on your own machine.
+
+[![CI](https://github.com/tarcode2004/thinkaloud/actions/workflows/ci.yml/badge.svg)](https://github.com/tarcode2004/thinkaloud/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+[Quick start](#quick-start) · [Run without OpenAI](#run-without-openai) · [Documentation](#documentation) · [For coding agents](AGENTS.md) · [Interviewer benchmark](https://github.com/tarcode2004/realtime-interviewer-task)
 
 Upload your app or point ThinkAloud at a repo, write a study protocol (or have AI draft one), and share a link. Each participant is guided through a think-aloud session by a realtime voice moderator that follows your protocol word for word, stays neutral, and asks open questions about what they actually did. You get a synced replay, audio, transcript, task metrics with proper statistics, heatmaps, and AI findings where every quote is checked against the transcript.
 
@@ -18,8 +22,9 @@ The researcher keeps control. The AI moderator never improvises the study: it on
 | **2. Write the protocol** | Steps can be tasks, questions, interviews or standard questionnaires (SUS, SEQ, UMUX-Lite, NASA-TLX, NPS, with exact published wording and scoring). Tasks have hidden success criteria and automatic success rules: URL match, element or text visible, click, or a custom event. You can generate a draft with AI, refine it, and run a methodology check that flags leading or double-barrelled questions and tasks that give away the answer. |
 | **3. A/B test** | Variants pair a protocol with an app build and a weight. Participants are assigned between-subjects and kept balanced. **Launch parameters** (e.g. `?flags=newNav:1`) switch feature flags inside the same build. |
 | **4. Share a link** | Links can auto-balance or pin a variant. They can cap participants, expire, redirect to Prolific or a panel, and capture URL parameters. Each has a QR code. `npm run share` gives you public HTTPS links in one command. |
-| **5. Voice sessions** | Participants give consent with separate opt-ins, do a mic check, and can opt into webcam eye tracking. Then a gpt-realtime-2 moderator runs the session. It reads tasks verbatim and gives neutral think-aloud nudges, capped per task. It asks about rage clicks, dead clicks, errors and backtracking after the task, not during it. It handles crashes gracefully, and participants can type instead of talk at any point. |
-| **6. Analyse** | Sessions come with a replay synced to audio and a clickable transcript, plus task success with adjusted-Wald CIs, time on task, SEQ, SUS, UMUX-Lite and NPS. A/B tests use the N−1 χ² test, Fisher's exact test and Welch's t-test on log times, with a Holm correction and plain-language verdicts. There are click, pointer and gaze heatmaps, first-click analysis, and AI findings with verified quotes. Everything exports as CSV or JSON. |
+| **5. Voice sessions** | Participants give consent with separate opt-ins, do a mic check, and can opt into webcam eye tracking. Then a voice AI runs the session, using OpenAI Realtime or your own [OpenRealtime](https://github.com/tarcode2004/openrealtime) server. It reads tasks verbatim and gives neutral think-aloud nudges, capped per task. It asks about rage clicks, dead clicks, errors and backtracking after the task, not during it. It handles crashes gracefully, and participants can type instead of talk at any point. |
+| **6. Or moderate yourself** | A link can be set to human moderation: you run the session in person or on a call from a live console, and ThinkAloud still records, transcribes and times everything. |
+| **7. Analyse** | Sessions come with a replay synced to audio and a clickable transcript, plus task success with adjusted-Wald CIs, time on task, SEQ, SUS, UMUX-Lite and NPS. A/B tests use the N−1 χ² test, Fisher's exact test and Welch's t-test on log times, with a Holm correction and plain-language verdicts. There are click, pointer and gaze heatmaps, first-click analysis, and AI findings with verified quotes. Everything exports as CSV or JSON. |
 
 ---
 
@@ -114,8 +119,8 @@ A DOM replay synced to audio, transcript, gaze and a timeline of task, error and
 Requirements: Node.js 22.13 or newer (the server uses the built-in `node:sqlite`) and Docker for building uploaded apps (or `BUILD_MODE=local` for apps you trust).
 
 ```bash
-git clone https://github.com/tarcode2004/thinkaloud && cd thinkaloud
-cp .env.example .env   # add OPENAI_API_KEY
+git clone --recurse-submodules https://github.com/tarcode2004/thinkaloud && cd thinkaloud
+cp .env.example .env   # add OPENAI_API_KEY, or see "Run without OpenAI"
 npm install
 npm run build          # web + probe
 npm run seed           # optional demo data: demo@thinkaloud.dev / demo12345
@@ -130,18 +135,26 @@ npm start              # http://localhost:4000 (app host on :4001)
 
 Supported project types and their status are listed in [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
 
-## Run without OpenAI: OpenRealtime
+## Run without OpenAI
 
-[`openrealtime/`](openrealtime/) is a self-hosted voice server that speaks the OpenAI Realtime protocol: ephemeral tokens, WebRTC and the same events. It uses local Whisper for speech recognition, Kokoro for speech and Silero plus smart-turn for turn-taking, all on your GPU. DeepSeek V4 provides the reasoning, via OpenRouter. ThinkAloud's moderator runs on it unchanged:
+[OpenRealtime](https://github.com/tarcode2004/openrealtime) is our self-hosted voice server. It speaks the same protocol as OpenAI Realtime, so the moderator runs on it unchanged. Speech recognition, turn-taking and the voice stay on your machine, which can be a Mac, a plain CPU or an NVIDIA GPU. The language model can be local too, for example with Ollama.
 
 ```bash
-cd openrealtime && .venv/bin/python -m ort            # setup: openrealtime/README.md
-# then in ThinkAloud's .env
-REALTIME_BASE_URL=http://localhost:8787/v1
-REALTIME_PUBLIC_URL=https://<public URL of :8787>/v1  # what participants' browsers reach
+cd openrealtime                         # a submodule; if it is empty: git submodule update --init
+python3 -m venv .venv && .venv/bin/pip install -e ".[cpu]"
+OPENREALTIME_LLM=local ORT_LLM_MODEL=<your Ollama model> .venv/bin/openrealtime
 ```
 
-Measured on an NVIDIA GB10, voice-to-voice latency is about 0.8 s median. A full participant session (consent, intro, task, outcome, interview, closing) passes end to end over WebRTC. With these variables unset, ThinkAloud uses OpenAI as before.
+Then in ThinkAloud's `.env`:
+
+```bash
+REALTIME_BASE_URL=http://localhost:8787/v1
+REALTIME_PUBLIC_URL=https://<public URL of :8787>/v1   # only if participants are on other computers
+```
+
+The optional AI helpers for drafting protocols and summarising results still use OpenAI and stay off without a key.
+
+**How good is an AI at interviewing?** We publish an [open benchmark](https://github.com/tarcode2004/realtime-interviewer-task) with data, a scorer and baselines. It measures whether a voice AI stays quiet while people think and answers when they're finished. Improvements there can be used here.
 
 ## Example: the CrossWeave (Stacky Social) study
 
@@ -162,6 +175,18 @@ npm run harness -- --scenario all                           # synthetic particip
 
 Tests never call OpenAI. Playwright blanks `OPENAI_API_KEY` unless `ALLOW_OPENAI_IN_TESTS=1`, and it also blanks the `REALTIME_*` and Stripe settings so a test server can never pick up a live voice server or Stripe account from `.env`. The suites that drive real gpt-realtime sessions (`participant.spec.ts`, `participant-hardening.spec.ts`, `fullloop.spec.ts`) are skipped without that opt-in. Each spec starts its own servers on its own ports and `data-*` directory (git-ignored, safe to delete when no test is running); `billing.spec.ts` and `publish-readiness.spec.ts` serve the built web app, so run `npm run build` first.
 
+## Documentation
+
+| | |
+|---|---|
+| [docs/API.md](docs/API.md) | HTTP API, protocol format and every environment variable |
+| [docs/DEPLOY.md](docs/DEPLOY.md) | Hosting it, from one command to a permanent setup |
+| [docs/REALTIME.md](docs/REALTIME.md) | How the voice moderator works |
+| [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | Which kinds of apps can be tested |
+| [docs/RESEARCH.md](docs/RESEARCH.md) | The methods behind the moderation and the statistics |
+| [docs/DESIGN.md](docs/DESIGN.md) | Design language |
+| [docs/BILLING.md](docs/BILLING.md) | Optional Stripe billing |
+
 ## Layout
 
 | Path | What |
@@ -173,13 +198,13 @@ Tests never call OpenAI. Playwright blanks `OPENAI_API_KEY` unless `ALLOW_OPENAI
 | `probe/` | Script injected into tested apps (rrweb, interaction capture, postMessage bridge) |
 | `web/src/researcher`, `web/src/participant`, `web/src/analytics` | Dashboard, participant runtime, results |
 | `examples/` | Demo shop app, the CrossWeave study protocol |
-| `openrealtime/` | Self-hosted OpenAI-Realtime-compatible voice server (Python) |
+| `openrealtime/` | Submodule: the self-hosted voice server ([its own repo](https://github.com/tarcode2004/openrealtime)) |
 | `docs/` | API contract and environment variables, deployment, billing, research brief, design language, compatibility, realtime notes |
 | `scripts/`, `deploy/` | Demo seed, Stripe setup, `npm run share`, Firebase deploy and tunnel sync, systemd unit templates |
 | `tests/` | Playwright e2e specs (`tests/e2e`), synthetic-participant harness (`tests/harness`) |
 
 ## License
 
-MIT, for both ThinkAloud and OpenRealtime. The models OpenRealtime downloads have their own licenses, listed in [`openrealtime/THIRD_PARTY.md`](openrealtime/THIRD_PARTY.md).
+MIT, for both ThinkAloud and OpenRealtime. The models OpenRealtime downloads have their own licenses, listed in [its repo](https://github.com/tarcode2004/openrealtime/blob/main/THIRD_PARTY.md).
 
 One dependency is not permissively licensed: the optional webcam eye tracking uses [WebGazer](https://github.com/brownhci/WebGazer) (GPL-3.0-or-later), which is bundled into the built web app. Check its terms before distributing or hosting a build commercially, or build without eye tracking.
