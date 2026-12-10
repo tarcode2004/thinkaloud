@@ -1,13 +1,14 @@
-import { useCallback, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import { AlertTriangle, ChevronDown, ChevronRight, Eye, MoreHorizontal, Pause, Play, Rocket, Square, Trash2 } from 'lucide-react';
+import { useAuth } from '../auth.tsx';
 import { readinessReport, type ReadinessFix, type ReadinessItem, type ReadinessReport, type StudyStatus } from '@thinkaloud/shared';
 import { useAsync } from '../../lib/hooks.ts';
 import { ApiError } from '../../lib/api.ts';
 import { Button, cn, FullPageSpinner, Modal } from '../../ui/index.tsx';
 import { useToast } from '../../ui/toast.tsx';
-import { Callout, InlineEdit, Menu, MenuItem, StatusBadge } from '../components/index.tsx';
-import { errorDetails, errorMessage, rApi, type StudyDetail } from '../lib.ts';
+import { Callout, ConfirmDialog, InlineEdit, Menu, MenuItem, StatusBadge } from '../components/index.tsx';
+import { errorDetails, errorMessage, flushPendingSaves, isSignedOut, rApi, type StudyDetail } from '../lib.ts';
 import { notifyStudiesChanged } from '../AppShell.tsx';
 import { StudyContext, useStudy as useStudyCtx } from './StudyContext.tsx';
 import ReadinessSheet, { fixHref } from './ReadinessSheet.tsx';
@@ -20,23 +21,37 @@ export default function StudyLayout() {
   const update = useCallback((fn: (d: StudyDetail) => StudyDetail) => setData((d) => (d ? fn(d) : d)), [setData]);
   const ctx = useMemo(() => (data ? { detail: data, reload, update } : null), [data, reload, update]);
 
-  if (loading && !data) return <FullPageSpinner />;
-  if (error || !ctx)
+  // Session expired while the tab was open: go to sign-in and come back here afterwards.
+  const { expire } = useAuth();
+  const signedOut = isSignedOut(error);
+  useEffect(() => {
+    if (signedOut) expire();
+  }, [signedOut, expire]);
+
+  // `data` is the previous study for a moment after switching studies: never show (or act on) it under the new URL.
+  const stale = Boolean(data && data.study.id !== studyId);
+  if ((loading && !data) || stale || signedOut) return <FullPageSpinner />;
+  if (error || !ctx) {
+    const missing = !error || (error instanceof ApiError && (error.status === 404 || error.status === 403));
     return (
       <div className="mx-auto max-w-xl px-6 py-20">
-        <Callout tone="error" title="Study not found" icon={<AlertTriangle className="size-4" />}>
+        <Callout tone="error" title={missing ? 'Study not found' : 'Couldn’t load this study'} icon={<AlertTriangle className="size-4" />}>
           {error ? errorMessage(error) : 'This study does not exist or you do not have access.'}{' '}
+          {!missing && <button className="font-medium text-brand-500 hover:underline" onClick={() => void reload()}>Try again</button>}{' '}
           <Link className="underline" to="/studies">Back to studies</Link>
         </Callout>
       </div>
     );
+  }
 
   return (
     <StudyContext.Provider value={ctx}>
       <div className="flex min-h-screen flex-col">
         <StudyHeader />
         <div className="flex-1">
-          <Outlet />
+          <Suspense fallback={<FullPageSpinner />}>
+            <Outlet />
+          </Suspense>
         </div>
       </div>
     </StudyContext.Provider>
@@ -78,9 +93,13 @@ function StudyHeader() {
   const goLive = async () => {
     setCheck({ report: null, error: null });
     try {
-      const server = await rApi.readiness(study.id);
+      // The checks read what is saved: write any edits still in an editor's debounce first, then
+      // check against a fresh copy of the study (it may have changed in another tab).
+      await flushPendingSaves();
+      const [server, fresh] = await Promise.all([rApi.readiness(study.id), reload()]);
+      const now = fresh ?? detail;
       // Protocol problems the editor already knows about (empty prompts, broken scales, ...).
-      const used = protocols.filter((p) => variants.some((v) => v.active && v.protocolId === p.id));
+      const used = now.protocols.filter((p) => now.variants.some((v) => v.active && v.protocolId === p.id));
       const local: ReadinessItem[] = used.flatMap((p) => {
         const errs = validateProtocol(p.protocol).filter((i) => i.level === 'error');
         return errs.length
@@ -144,6 +163,7 @@ function StudyHeader() {
     // Open synchronously to avoid popup blockers, then navigate.
     const w = window.open('about:blank', '_blank');
     try {
+      await flushPendingSaves(); // the preview runs the saved protocol
       const { url } = await rApi.previewUrl(study.id, variantId);
       if (w) w.location.href = url;
       else window.open(url, '_blank');
@@ -159,14 +179,14 @@ function StudyHeader() {
   return (
     <div className="bg-canvas">
       <div className="mx-auto max-w-[1120px] px-8 pt-8">
-        <div className="flex items-center gap-1 text-[13px] text-secondary">
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-[13px] text-secondary">
           <Link to="/studies" className="text-brand-500 hover:underline">Studies</Link>
-          <ChevronRight className="size-3.5 text-tertiary" />
-          <span className="truncate">{study.name}</span>
-        </div>
+          <ChevronRight className="size-3.5 text-tertiary" aria-hidden />
+          <span className="truncate" aria-current="page">{study.name}</span>
+        </nav>
         <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <InlineEdit value={study.name} onSave={rename} className="-ml-1.5 max-w-[50vw] text-[34px] font-bold leading-tight tracking-[-0.022em] text-label" inputClassName="-ml-1.5 text-[34px] font-bold leading-tight tracking-[-0.022em]" />
+            <InlineEdit label="Study name" value={study.name} onSave={rename} className="-ml-1.5 max-w-[50vw] text-[34px] font-bold leading-tight tracking-[-0.022em] text-label" inputClassName="-ml-1.5 text-[34px] font-bold leading-tight tracking-[-0.022em]" />
             <StatusBadge status={study.status} />
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -210,7 +230,7 @@ function StudyHeader() {
             {study.status === 'closed' && (
               <Button variant="secondary" size="sm" icon={<Play className="size-4" />} loading={busy === 'live'} onClick={() => void goLive()}>Reopen</Button>
             )}
-            <Menu align="right" trigger={({ toggle }) => <button onClick={toggle} aria-label="More" className="grid size-7 place-items-center rounded-full bg-fill text-label transition-colors hover:bg-black/[0.07]"><MoreHorizontal className="size-4" /></button>}>
+            <Menu align="right" trigger={({ toggle }) => <button onClick={toggle} aria-label="More actions" aria-haspopup="true" className="grid size-7 place-items-center rounded-full bg-fill text-label transition-colors hover:bg-black/[0.07]"><MoreHorizontal className="size-4" /></button>}>
               {(close) => (
                 <>
                   {study.status !== 'draft' && <MenuItem icon={<Square className="size-4" />} onClick={() => { close(); void setStatus('draft'); }} description="Back to editing mode">Move to draft</MenuItem>}
@@ -221,7 +241,7 @@ function StudyHeader() {
           </div>
         </div>
       </div>
-      <nav className="mx-auto mt-5 flex max-w-[1120px] gap-1 overflow-x-auto px-8 pb-1">
+      <nav aria-label="Study sections" className="mx-auto mt-5 flex max-w-[1120px] gap-1 overflow-x-auto px-8 pb-1">
         {TABS.map((t) => {
           const to = t.to ? `${base}/${t.to}` : base;
           const active = t.end ? loc.pathname === base || loc.pathname === base + '/' : loc.pathname.startsWith(to);
@@ -290,33 +310,24 @@ function StudyHeader() {
         <p className="text-[15px] leading-relaxed text-secondary">Links stop accepting new participants. Sessions in progress can finish, and all results stay available. You can reopen it later.</p>
       </Modal>
 
-      <Modal
+      <ConfirmDialog
         open={confirmDelete}
         onClose={() => setConfirmDelete(false)}
         title="Delete study?"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setConfirmDelete(false)}>Cancel</Button>
-            <Button
-              variant="danger"
-              onClick={async () => {
-                try {
-                  await rApi.deleteStudy(study.id);
-                  notifyStudiesChanged();
-                  toast('Study deleted');
-                  nav('/studies');
-                } catch (e) {
-                  toast(errorMessage(e), 'error');
-                }
-              }}
-            >
-              Delete permanently
-            </Button>
-          </>
-        }
+        confirmLabel="Delete permanently"
+        onConfirm={async () => {
+          try {
+            await rApi.deleteStudy(study.id);
+            notifyStudiesChanged();
+            toast('Study deleted');
+            nav('/studies');
+          } catch (e) {
+            toast(errorMessage(e), 'error');
+          }
+        }}
       >
-        <p className="text-[15px] leading-relaxed text-secondary">This permanently deletes <b>{study.name}</b>, including protocols, app builds, links and every session recording. This cannot be undone.</p>
-      </Modal>
+        This permanently deletes <b className="text-label">{study.name}</b>, including protocols, app builds, links and every session recording. This cannot be undone.
+      </ConfirmDialog>
     </div>
   );
 }

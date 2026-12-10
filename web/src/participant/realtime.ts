@@ -12,6 +12,10 @@ import { WS_RATE, WsAudio, pcm16ToBase64 } from './wsAudio.ts';
 
 /** Without connectivity after this long, a self-hosted session switches from WebRTC to the WebSocket. */
 const ICE_FALLBACK_MS = 4500;
+/** A token request that has not answered after this long counts as failed (a stalled network must not hang a reconnect). */
+const TOKEN_TIMEOUT_MS = 15_000;
+/** After a drop: reconnect attempts and the wait before each (a network blip usually lasts a few seconds). */
+const RECONNECT_WAITS_MS = [0, 2000, 5000];
 /** WebSocket send buffer above which mic chunks are held back (~1 s of base64 audio). */
 const WS_HIGH_WATER = 64 * 1024;
 /** Held-back mic audio kept at most (the oldest is dropped beyond it): 2 s. */
@@ -139,6 +143,12 @@ export class RealtimeClient {
     if (this.trace.length > 150) this.trace.shift();
   }
   private closedByUs = false;
+  /** Number of the latest connect(); an older one that is still in flight must not touch the connection. */
+  private attempt = 0;
+  /** A connect() is in flight: it owns failure handling (drop events of its own half-built connection are ignored). */
+  private connecting = false;
+  /** Autoplay was blocked: playback starts on the participant's next click or key press. */
+  private unlockAudio: (() => void) | null = null;
   assistantAudioPlaying = false;
   userSpeaking = false;
   private outbox: unknown[] = [];
@@ -150,10 +160,34 @@ export class RealtimeClient {
     this.opts.handlers.onStatus?.(s, detail);
   }
 
+  private getToken(): Promise<RealtimeTokenResponse> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Realtime token request timed out')), TOKEN_TIMEOUT_MS);
+    });
+    return Promise.race([this.opts.getToken(), timeout]).finally(() => clearTimeout(timer));
+  }
+
   async connect(): Promise<void> {
+    const attempt = ++this.attempt;
     this.closedByUs = false;
+    this.connecting = true;
+    try {
+      await this.establish(attempt);
+    } finally {
+      if (attempt === this.attempt) this.connecting = false;
+    }
+  }
+
+  /** `attempt` was replaced by a newer connect() (a restart): it must leave the connection alone. */
+  private superseded(attempt: number) {
+    return attempt !== this.attempt;
+  }
+
+  private async establish(attempt: number): Promise<void> {
     this.setStatus(this.reconnects ? 'reconnecting' : 'connecting');
-    let token = await this.opts.getToken();
+    let token = await this.getToken();
+    if (this.superseded(attempt) || this.closedByUs) throw new Error('closed');
     this.applyToken(token);
     // Self-hosted servers also offer a WebSocket (`wsUrl`): used when the server says so, after a
     // fallback earlier in this session, or when WebRTC media cannot get through (ICE never connects,
@@ -165,20 +199,22 @@ export class RealtimeClient {
       try {
         await this.connectRtc(token, canWs ? ICE_FALLBACK_MS : 0);
       } catch (e) {
-        if (!canWs || this.closedByUs) throw e;
+        if (!canWs || this.closedByUs || this.superseded(attempt)) throw e;
         console.warn(`[realtime] WebRTC did not connect (${(e as Error).message}); falling back to WebSocket`);
         this.tr(`! webrtc failed (${(e as Error).message}); websocket fallback`);
         this.teardown();
         this.useWs = true;
         // The same ephemeral key works for the WebSocket while it is still valid.
         if (!(token.expiresAt > 0 && token.expiresAt * 1000 - Date.now() > 30_000)) {
-          token = await this.opts.getToken();
+          token = await this.getToken();
+          if (this.superseded(attempt)) throw e;
           this.applyToken(token);
         }
-        if (this.closedByUs) throw e;
+        if (this.closedByUs || this.superseded(attempt)) throw e;
         await this.connectWs(token);
       }
     }
+    if (this.superseded(attempt)) throw new Error('superseded');
     this.activeResponse = false;
     this.connectedAt = Date.now();
     this.setStatus('connected');
@@ -186,7 +222,13 @@ export class RealtimeClient {
     const resumed = this.everReady;
     this.everReady = true;
     this.opts.handlers.onReady?.(resumed);
-    for (const q of queued) this.send(q);
+    for (const q of queued) {
+      // After a reconnect onReady re-briefs the model and asks for the reply itself: a response request
+      // (or a tool result of the old connection) queued while offline would only make it speak twice.
+      const type = (q as { type?: string; item?: { type?: string } }).type ?? '';
+      if (resumed && (type.startsWith('response.') || (q as { item?: { type?: string } }).item?.type === 'function_call_output')) continue;
+      this.send(q);
+    }
   }
 
   private applyToken(token: RealtimeTokenResponse) {
@@ -204,7 +246,7 @@ export class RealtimeClient {
       const stream = e.streams[0] ?? new MediaStream([e.track]);
       this.remoteStream = stream;
       this.opts.audioEl.srcObject = stream;
-      void this.opts.audioEl.play().catch(() => {});
+      this.playRemote();
       this.opts.handlers.onRemoteStream?.(stream);
     };
     const micTrack = this.opts.mic?.getAudioTracks()[0];
@@ -213,11 +255,17 @@ export class RealtimeClient {
 
     const dc = pc.createDataChannel('oai-events');
     this.dc = dc;
+    // Rejects as soon as the half-built connection dies (no 15 s wait for the timeout).
+    let failEarly: (why: string) => void = () => {};
     const opened = new Promise<void>((resolve, reject) => {
       const to = setTimeout(() => reject(new Error('Realtime data channel timeout')), 15000);
       dc.onopen = () => {
         clearTimeout(to);
         resolve();
+      };
+      failEarly = (why) => {
+        clearTimeout(to);
+        reject(new Error(why));
       };
     });
     opened.catch(() => {});
@@ -229,9 +277,11 @@ export class RealtimeClient {
       }
     };
     dc.onclose = () => {
+      failEarly('Realtime data channel closed');
       if (!this.closedByUs && this.pc === pc) void this.handleDrop('data channel closed');
     };
     pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') failEarly(`Realtime peer connection ${pc.connectionState}`);
       if (this.pc !== pc) return;
       if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
         // 'disconnected' can recover on its own; give it a moment.
@@ -249,6 +299,8 @@ export class RealtimeClient {
       method: 'POST',
       body: offer.sdp,
       headers: { Authorization: `Bearer ${token.value}`, 'Content-Type': 'application/sdp' },
+      // A stalled request must fail (and be retried / fall back), not hang the session on "Connecting…".
+      ...(typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? { signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS) } : {}),
     });
     if (!res.ok) {
       const t = await res.text().catch(() => '');
@@ -354,21 +406,60 @@ export class RealtimeClient {
   }
 
   private async handleDrop(reason: string) {
-    if (this.closedByUs) return;
+    // While a connect() is in flight it handles its own failures (its drop events must not start a second one).
+    if (this.closedByUs || this.connecting) return;
     console.warn('[realtime] connection dropped:', reason);
     this.teardown();
-    // One reconnect attempt per drop; a connection that drops again within a minute is given up.
+    // A connection that drops again within a minute of a reconnect is given up.
     if (this.reconnects >= 1 && Date.now() - this.connectedAt < 60_000) {
       this.setStatus('failed', reason);
       return;
     }
     this.reconnects++;
-    try {
-      await this.connect();
-    } catch (e) {
-      this.teardown();
-      this.setStatus('failed', (e as Error).message);
+    // A network blip (Wi-Fi roaming, a VPN reconnecting) lasts a few seconds: try again with a short
+    // backoff before the session falls back to on-screen mode for good.
+    let mine = this.attempt;
+    let last = reason;
+    for (const wait of RECONNECT_WAITS_MS) {
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      // Closed, or restarted on purpose meanwhile: that connection is not ours to touch.
+      if (this.closedByUs || this.attempt !== mine) return;
+      mine = this.attempt + 1;
+      try {
+        await this.connect();
+        return;
+      } catch (e) {
+        if (this.closedByUs || this.attempt !== mine) return;
+        last = (e as Error).message;
+        this.tr(`! reconnect failed (${last})`);
+        this.teardown();
+      }
     }
+    this.setStatus('failed', last);
+  }
+
+  /** Start (or resume) playback of the moderator's voice; if the browser blocks it, start on the next click or key press. */
+  private playRemote() {
+    const el = this.opts.audioEl;
+    void el.play().catch((e: unknown) => {
+      if ((e as Error)?.name !== 'NotAllowedError' || this.unlockAudio || this.closedByUs) return;
+      this.opts.handlers.onError?.('Audio playback was blocked by the browser until the participant interacts with the page.', 'autoplay_blocked');
+      const unlock = () => {
+        this.dropUnlock();
+        void el.play().catch(() => {});
+      };
+      this.unlockAudio = unlock;
+      document.addEventListener('pointerdown', unlock, true);
+      document.addEventListener('keydown', unlock, true);
+    });
+  }
+
+  private dropUnlock() {
+    const unlock = this.unlockAudio;
+    if (!unlock) return;
+    this.unlockAudio = null;
+    document.removeEventListener('pointerdown', unlock, true);
+    document.removeEventListener('keydown', unlock, true);
   }
 
   private teardown() {
@@ -434,6 +525,7 @@ export class RealtimeClient {
 
   close() {
     this.closedByUs = true;
+    this.dropUnlock();
     this.teardown();
     this.wsAudio?.dispose();
     this.wsAudio = null;
@@ -609,6 +701,15 @@ export class RealtimeClient {
     if (this.transport === 'websocket' && this.wsAudio?.busy) void this.wsCutPlayback();
   }
 
+  /** Cut the moderator's audio that is playing right now, without touching running or queued responses. */
+  stopAudio() {
+    if (this.assistantAudioPlaying) {
+      this.clearRequestedAt = performance.now();
+      this.send({ type: 'output_audio_buffer.clear' });
+    }
+    if (this.transport === 'websocket' && this.wsAudio?.busy) void this.wsCutPlayback();
+  }
+
   /** Tell the server how much of an assistant item was actually heard (after we cut its playback). */
   truncate(itemId: string, audioEndMs: number) {
     if (!itemId) return;
@@ -627,7 +728,8 @@ export class RealtimeClient {
     }
     this.send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: call.callId, output: JSON.stringify(result.output) } });
     if (result.respond) this.respondAfterCalls = true;
-    this.pendingCallOutputs--;
+    // (A restart may have reset the counter while this call was held.)
+    this.pendingCallOutputs = Math.max(0, this.pendingCallOutputs - 1);
     this.maybeContinue();
   }
 

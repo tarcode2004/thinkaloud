@@ -5,6 +5,7 @@ import { Check, Keyboard } from 'lucide-react';
 import type { Question } from '@thinkaloud/shared';
 import { Button, cn } from '../ui/index.tsx';
 import type { AnswerValue } from './runner.ts';
+import { RichText } from './RichText.tsx';
 
 type Ans = Omit<AnswerValue, 'source'>;
 
@@ -73,13 +74,14 @@ export function AnswerInput({ q, answer, onAnswer, allowOpenInput, compact }: { 
     }
     case 'yes_no':
       return (
-        <div className="flex gap-2">
+        <div className="flex gap-2" role="group" aria-label={q.prompt}>
           {['Yes', 'No'].map((o, i) => {
             const sel = answer?.value === (i === 0 ? 1 : 0);
             return (
               <button
                 key={o}
                 type="button"
+                aria-pressed={sel}
                 onClick={() => onAnswer({ value: i === 0 ? 1 : 0, choices: [o] })}
                 className={cn('h-12 flex-1 rounded-[10px] text-[17px] font-medium transition-all duration-200 ease-apple', sel ? 'bg-brand-500 text-white' : 'bg-fill text-label hover:bg-black/[0.07]')}
               >
@@ -94,13 +96,14 @@ export function AnswerInput({ q, answer, onAnswer, allowOpenInput, compact }: { 
       const multi = q.kind === 'multi_choice';
       const sel = new Set(answer?.choices ?? []);
       return (
-        <div className="overflow-hidden rounded-[12px] bg-fill">
+        <div className="overflow-hidden rounded-[12px] bg-fill" role="group" aria-label={q.prompt}>
           {(q.options ?? []).map((o, i) => {
             const on = sel.has(o);
             return (
               <button
                 key={o}
                 type="button"
+                aria-pressed={on}
                 onClick={() => {
                   let next: string[];
                   if (multi) {
@@ -131,6 +134,7 @@ export function AnswerInput({ q, answer, onAnswer, allowOpenInput, compact }: { 
             inputMode="decimal"
             value={num}
             onChange={(e) => setNum(e.target.value)}
+            aria-label={q.prompt}
             className="h-12 w-40 rounded-[10px] border border-black/10 bg-white px-3 text-[17px] tabular-nums focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/15"
           />
           <Button size="lg" variant="secondary" disabled={num.trim() === '' || !isFinite(Number(num))} onClick={() => onAnswer({ value: Number(num) })}>
@@ -147,6 +151,7 @@ export function AnswerInput({ q, answer, onAnswer, allowOpenInput, compact }: { 
             onChange={(e) => setText(e.target.value)}
             rows={3}
             placeholder="Type your answer"
+            aria-label={q.prompt}
             className="block w-full resize-none rounded-[12px] border border-black/10 bg-white px-3.5 py-3 text-[16px] text-label placeholder:text-tertiary focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/15"
           />
           <div className="flex justify-end">
@@ -194,9 +199,7 @@ export function QuestionCard({
       data-qid={q.id}
       className="w-full max-w-[560px] rounded-[22px] bg-surface p-6 shadow-[0_1px_2px_rgba(0,0,0,.04),0_8px_28px_rgba(0,0,0,.06)] [animation:ta-sheet_.35s_cubic-bezier(.32,.72,0,1)]"
     >
-      <p className="text-[19px] font-semibold leading-snug tracking-[-0.012em] text-label" data-testid="question-prompt">
-        {q.prompt}
-      </p>
+      <RichText text={q.prompt} className="text-[19px] font-semibold leading-snug tracking-[-0.012em] text-label" data-testid="question-prompt" />
       {hint && <p className="mt-1 text-[13px] text-tertiary">{hint}</p>}
       {(!open || typing || (answer?.text && !declined)) && (
         <div className="mt-5">

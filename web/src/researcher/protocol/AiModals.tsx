@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, Check, Minus, Plus, Wand2 } from 'lucide-react';
 import type { ModerationStyle, Protocol, Step } from '@thinkaloud/shared';
 import { api } from '../../lib/api.ts';
-import { Button, Field, Input, Modal, Select, Textarea, Toggle, cn } from '../../ui/index.tsx';
+import { Button, Field, Input, Modal, Select, Spinner, Textarea, Toggle, cn } from '../../ui/index.tsx';
 import { Callout, NumberInput } from '../components/index.tsx';
 import { errorMessage } from '../lib.ts';
 import { STEP_META, stepSummary } from './stepMeta.tsx';
@@ -32,17 +32,18 @@ function StepPreviewList({ steps, marks }: { steps: Step[]; marks?: Record<strin
 
 const LOADING_LINES = ['Reading your goals…', 'Drafting neutral, scenario-based tasks…', 'Adding success criteria and probes…', 'Checking wording for leading language…'];
 
+/** Calm progress for a request that takes 10–40 s: a spinner and one line that changes every few seconds. */
 function Thinking({ label }: { label?: string }) {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setI((x) => Math.min(x + 1, LOADING_LINES.length - 1)), 4000);
+    return () => clearInterval(t);
+  }, []);
   return (
-    <div className="flex flex-col items-center py-12 text-center">
-      <span className="size-12 animate-pulse rounded-full bg-[radial-gradient(circle_at_40%_35%,#fff,rgba(0,113,227,0.3)_55%,rgba(0,113,227,0.06)_72%)] shadow-[0_0_30px_rgba(0,113,227,0.2)]" />
-      <div className="mt-5 text-sm font-medium text-label">{label ?? 'Working on it…'}</div>
-      <div className="mt-1 h-5 overflow-hidden text-xs text-secondary">
-        <div className="animate-[ta-scroll_8s_steps(4)_infinite]">
-          {LOADING_LINES.map((l) => <div key={l} className="h-5">{l}</div>)}
-        </div>
-      </div>
-      <style>{`@keyframes ta-scroll { to { transform: translateY(-80px) } }`}</style>
+    <div className="flex flex-col items-center py-12 text-center" role="status">
+      <Spinner className="size-6" />
+      <div className="mt-4 text-[15px] font-medium text-label">{label ?? 'Working on it…'}</div>
+      <div className="mt-1 text-[13px] text-secondary">{LOADING_LINES[i]}</div>
     </div>
   );
 }
@@ -63,12 +64,15 @@ export function GenerateModal({ open, onClose, current, defaults, onApply }: { o
   const [err, setErr] = useState('');
   const [result, setResult] = useState<Protocol | null>(null);
   const set = (p: Partial<typeof form>) => setForm((f) => ({ ...f, ...p }));
+  // Closing the sheet while the AI is working abandons that request: its late answer is ignored.
+  const runId = useRef(0);
 
   const run = async () => {
     if (!form.goal.trim()) return setErr('Describe what you want to learn.');
     if (!form.productName.trim()) return setErr('Name the product being tested.');
     setErr('');
     setBusy(true);
+    const id = ++runId.current;
     try {
       const { protocol } = await api.post<{ protocol: Protocol }>('/api/ai/generate-protocol', {
         ...form,
@@ -76,14 +80,16 @@ export function GenerateModal({ open, onClose, current, defaults, onApply }: { o
         audience: form.audience || undefined,
         appUrl: form.appUrl || undefined,
       });
-      setResult(protocol);
+      if (id === runId.current) setResult(protocol);
     } catch (e) {
-      setErr(errorMessage(e));
+      if (id === runId.current) setErr(errorMessage(e));
     } finally {
-      setBusy(false);
+      if (id === runId.current) setBusy(false);
     }
   };
   const close = () => {
+    runId.current++;
+    setBusy(false);
     setResult(null);
     setErr('');
     onClose();
@@ -135,7 +141,7 @@ export function GenerateModal({ open, onClose, current, defaults, onApply }: { o
         <div className="space-y-4">
           <p className="text-sm text-secondary">Describe the study. You get a complete, editable protocol with neutral task wording, hidden success criteria, probes and standard questionnaires.</p>
           <Field label="What do you want to learn?">
-            <Textarea autoFocus rows={3} value={form.goal} onChange={(e) => set({ goal: e.target.value })} placeholder="e.g. Can first-time visitors find and buy a plant that suits a low-light apartment? Where do they hesitate in checkout?" />
+            <Textarea autoFocus rows={3} maxLength={4000} value={form.goal} onChange={(e) => set({ goal: e.target.value })} placeholder="e.g. Can first-time visitors find and buy a plant that suits a low-light apartment? Where do they hesitate in checkout?" />
           </Field>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Product name"><Input value={form.productName} onChange={(e) => set({ productName: e.target.value })} placeholder="e.g. Leafly shop" /></Field>
@@ -157,7 +163,7 @@ export function GenerateModal({ open, onClose, current, defaults, onApply }: { o
             <Input value={form.appUrl} onChange={(e) => set({ appUrl: e.target.value })} placeholder="https://…" />
           </Field>
           <Toggle checked={form.includeSUS} onChange={(v) => set({ includeSUS: v })} label="Include SUS at the end" description="System Usability Scale, 10 items, benchmarkable." />
-          {err && <Callout tone="error" icon={<AlertTriangle className="size-4" />}>{err}</Callout>}
+          {err && <div role="alert"><Callout tone="error" icon={<AlertTriangle className="size-4" />}>{err}</Callout></div>}
         </div>
       )}
     </Modal>
@@ -201,7 +207,10 @@ export function RefineModal({ open, onClose, current, onApply }: { open: boolean
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [result, setResult] = useState<{ protocol: Protocol; changes: string[] } | null>(null);
+  const runId = useRef(0);
   const close = () => {
+    runId.current++;
+    setBusy(false);
     setResult(null);
     setErr('');
     onClose();
@@ -210,12 +219,14 @@ export function RefineModal({ open, onClose, current, onApply }: { open: boolean
     if (!instruction.trim()) return setErr('Tell the AI what to change.');
     setBusy(true);
     setErr('');
+    const id = ++runId.current;
     try {
-      setResult(await api.post<{ protocol: Protocol; changes: string[] }>('/api/ai/refine-protocol', { protocol: current, instruction }));
+      const r = await api.post<{ protocol: Protocol; changes: string[] }>('/api/ai/refine-protocol', { protocol: current, instruction });
+      if (id === runId.current) setResult(r);
     } catch (e) {
-      setErr(errorMessage(e));
+      if (id === runId.current) setErr(errorMessage(e));
     } finally {
-      setBusy(false);
+      if (id === runId.current) setBusy(false);
     }
   };
   const diff = result ? diffProtocols(current, result.protocol) : null;
@@ -270,13 +281,13 @@ export function RefineModal({ open, onClose, current, onApply }: { open: boolean
           </Field>
           <div className="flex flex-wrap gap-1.5">
             {REFINE_CHIPS.map((c) => (
-              <button key={c} type="button" onClick={() => setInstruction(c)} className="rounded-full border border-separator bg-white px-2.5 py-1 text-xs text-secondary hover:border-brand-500/40 hover:bg-brand-500/[0.08] hover:text-brand-500">
+              <button key={c} type="button" onClick={() => setInstruction(c)} aria-pressed={instruction === c} className={cn('rounded-full border px-2.5 py-1 text-xs transition-colors', instruction === c ? 'border-brand-500/40 bg-brand-500/[0.08] text-brand-600' : 'border-separator bg-white text-secondary hover:border-black/15 hover:text-label')}>
                 {c}
               </button>
             ))}
           </div>
           <p className="text-xs text-secondary">You will see a list of changes and can review them before anything is applied.</p>
-          {err && <Callout tone="error" icon={<AlertTriangle className="size-4" />}>{err}</Callout>}
+          {err && <div role="alert"><Callout tone="error" icon={<AlertTriangle className="size-4" />}>{err}</Callout></div>}
         </div>
       )}
     </Modal>

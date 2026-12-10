@@ -60,7 +60,7 @@ export function ScriptPreview({ p, onJump, activeId }: { p: Protocol; onJump: (i
         return (
           <>
             {s.script ? <Say>{s.script}</Say> : <Act>(no script yet)</Act>}
-            {s.showApp && <Act icon={<Eye className="size-3.5" />}>Shows the app{s.exploreSeconds ? ` for ${s.exploreSeconds}s of free exploration` : ''}.</Act>}
+            {s.showApp && <Act icon={<Eye className="size-3.5" />}>Shows the app{s.endWhenClosed ? ' until its guided tour closes' : s.exploreSeconds ? ` for ${s.exploreSeconds}s of free exploration` : ''}.</Act>}
           </>
         );
       case 'question':

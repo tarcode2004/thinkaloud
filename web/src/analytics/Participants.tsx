@@ -7,7 +7,7 @@ import { Empty, Panel, Switch } from './components.tsx';
 
 const BAR = '#0071e3';
 
-const fmt = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
+const fmt = (v: number) => (!Number.isFinite(v) ? '—' : Number.isInteger(v) ? String(v) : v.toFixed(1));
 
 export default function Participants() {
   const { studyId, includePreview, setIncludePreview } = useResults();
@@ -59,21 +59,25 @@ function BreakdownPanel({ b }: { b: DemographicsBreakdown }) {
       </div>
       {s && (
         <p className="mt-1 text-[13px] tabular-nums text-secondary">
-          Median {fmt(s.median)} · Mean {s.mean.toFixed(1)} ± {s.sd.toFixed(1)} · Range {fmt(s.min)}–{fmt(s.max)}
+          {/* A standard deviation needs at least two answers. */}
+          Median {fmt(s.median)} · Mean {s.mean.toFixed(1)}
+          {b.n > 1 && Number.isFinite(s.sd) ? ` (SD ${s.sd.toFixed(1)})` : ''} · Range {fmt(s.min)}–{fmt(s.max)}
         </p>
       )}
       {b.counts.length > 0 ? (
-        <div className="mt-4 space-y-2">
+        <div className="mt-4 space-y-2" role="list">
           {b.counts.map((c) => (
-            <div key={c.label} className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_2.5rem_2.75rem] items-center gap-3 text-[13px]">
+            <div key={c.label} role="listitem" className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_2.5rem_2.75rem] items-center gap-3 text-[13px]">
               <span className="truncate text-secondary" title={c.label}>
                 {c.label}
               </span>
-              <div className="h-2 rounded-full bg-fill">
+              <div className="h-2 rounded-full bg-fill" aria-hidden>
                 <div className="h-2 rounded-full" style={{ width: `${(c.n / max) * 100}%`, background: BAR, minWidth: c.n ? 4 : 0 }} />
               </div>
               <span className="text-right font-medium tabular-nums text-label">{c.n}</span>
-              <span className="text-right tabular-nums text-tertiary">{Math.round((c.n / total) * 100)}%</span>
+              <span className="text-right tabular-nums text-secondary" title={`${c.n} of ${b.n} respondents`}>
+                {Math.round((c.n / total) * 100)}%
+              </span>
             </div>
           ))}
         </div>

@@ -5,7 +5,7 @@ import { api, apiCredentials, apiIsCrossOrigin, apiUrl, authHeaders } from '../.
 import { timeAgo, useInterval } from '../../lib/hooks.ts';
 import { Button, cn, Field, Input, Modal, Spinner, Textarea } from '../../ui/index.tsx';
 import { useToast } from '../../ui/toast.tsx';
-import { Callout, Group, Menu, MenuItem, Segmented, Switch } from '../components/index.tsx';
+import { Callout, ConfirmDialog, Group, Menu, MenuItem, Segmented, Switch } from '../components/index.tsx';
 import { copy, errorMessage } from '../lib.ts';
 import { useStudy } from './StudyContext.tsx';
 
@@ -42,6 +42,7 @@ export default function AppsPage() {
   const [logApp, setLogApp] = useState<App | null>(null);
   const [openApp, setOpenApp] = useState<App | null>(null);
   const [settingsApp, setSettingsApp] = useState<App | null>(null);
+  const [deleteApp, setDeleteApp] = useState<App | null>(null);
   const pending = apps.filter((a) => a.status === 'queued' || a.status === 'building');
 
   const setApp = (a: App) => update((d) => ({ ...d, apps: d.apps.some((x) => x.id === a.id) ? d.apps.map((x) => (x.id === a.id ? a : x)) : [a, ...d.apps] }));
@@ -68,15 +69,16 @@ export default function AppsPage() {
     }
   };
   const remove = async (a: App) => {
-    if (detail.variants.some((v) => v.appId === a.id) && !confirm(`${a.name} is used by a variant. Delete anyway?`)) return;
     try {
       await api.del(`/api/apps/${a.id}`);
       update((d) => ({ ...d, apps: d.apps.filter((x) => x.id !== a.id), variants: d.variants.map((v) => (v.appId === a.id ? { ...v, appId: null } : v)) }));
+      setDeleteApp(null);
       toast('App deleted');
     } catch (e) {
       toast(errorMessage(e), 'error');
     }
   };
+  const deleteUsedBy = deleteApp ? detail.variants.filter((v) => v.appId === deleteApp.id).map((v) => v.name) : [];
   const patch = async (a: App, body: { proxy?: boolean; name?: string }) => {
     try {
       const { app } = await api.patch<{ app: App }>(`/api/apps/${a.id}`, body);
@@ -103,7 +105,7 @@ export default function AppsPage() {
             ) : (
               <Group className="mt-3">
                 {apps.map((a) => (
-                  <AppRow key={a.id} a={a} usedBy={detail.variants.filter((v) => v.appId === a.id).map((v) => v.name)} onLog={() => setLogApp(a)} onOpen={() => setOpenApp(a)} onRebuild={() => rebuild(a)} onDelete={() => remove(a)} onProxy={(proxy) => patch(a, { proxy })} onSettings={() => setSettingsApp(a)} />
+                  <AppRow key={a.id} a={a} usedBy={detail.variants.filter((v) => v.appId === a.id).map((v) => v.name)} onLog={() => setLogApp(a)} onOpen={() => setOpenApp(a)} onRebuild={() => rebuild(a)} onDelete={() => setDeleteApp(a)} onProxy={(proxy) => patch(a, { proxy })} onSettings={() => setSettingsApp(a)} />
                 ))}
               </Group>
             )}
@@ -142,6 +144,13 @@ export default function AppsPage() {
         </aside>
       </div>
 
+      <ConfirmDialog open={!!deleteApp} onClose={() => setDeleteApp(null)} onConfirm={() => (deleteApp ? remove(deleteApp) : undefined)} title="Delete this app?" confirmLabel="Delete app">
+        <b className="text-label">{deleteApp?.name}</b> and its build are removed.{' '}
+        {deleteUsedBy.length > 0
+          ? `Variant ${deleteUsedBy.join(', ')} ${deleteUsedBy.length > 1 ? 'use' : 'uses'} it and will have no app until you assign another.`
+          : 'No variant uses it.'}{' '}
+        Recorded sessions are kept.
+      </ConfirmDialog>
       <LogModal app={logApp} onClose={() => setLogApp(null)} />
       <OpenModal app={openApp} onClose={() => setOpenApp(null)} />
       <SettingsModal app={settingsApp} onClose={() => setSettingsApp(null)} onSaved={(a, rebuilt) => { setApp(a); toast(rebuilt ? 'Saved. Rebuilding…' : 'Build settings saved'); }} />
@@ -176,7 +185,7 @@ function AppRow({ a, usedBy, onLog, onOpen, onRebuild, onDelete, onProxy, onSett
         <div className="flex shrink-0 items-center gap-1.5">
           {a.status === 'ready' && a.url && <Button size="sm" variant="secondary" onClick={onOpen}>Open</Button>}
           {a.sourceKind !== 'url' && <Button size="sm" variant="ghost" icon={<ScrollText className="size-3.5" />} onClick={onLog}>Log</Button>}
-          <Menu align="right" trigger={({ toggle }) => <button onClick={toggle} className="rounded-full p-1.5 text-secondary hover:bg-black/[0.05]" aria-label="More"><MoreHorizontal className="size-4" /></button>}>
+          <Menu align="right" trigger={({ toggle }) => <button onClick={toggle} className="rounded-full p-1.5 text-secondary hover:bg-black/[0.05]" aria-label={`More actions for ${a.name}`} aria-haspopup="true"><MoreHorizontal className="size-4" /></button>}>
             {(close) => (
               <>
                 {a.url && <MenuItem icon={<ExternalLink className="size-4" />} onClick={() => { close(); window.open(a.url, '_blank'); }}>Open in new tab</MenuItem>}
@@ -194,7 +203,7 @@ function AppRow({ a, usedBy, onLog, onOpen, onRebuild, onDelete, onProxy, onSett
         </button>
       )}
       {a.status === 'building' && (
-        <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-fill"><div className="h-full w-1/3 animate-[ta-indeterminate_1.4s_ease-in-out_infinite] rounded-full bg-brand-500" /></div>
+        <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-fill" role="progressbar" aria-label={`Building ${a.name}`}><div className="h-full w-1/3 animate-[ta-indeterminate_1.4s_ease-in-out_infinite] rounded-full bg-brand-500" /></div>
       )}
       {a.sourceKind === 'url' && (
         <div className="mt-3 space-y-3 rounded-[12px] bg-canvas p-3">
@@ -203,7 +212,7 @@ function AppRow({ a, usedBy, onLog, onOpen, onRebuild, onDelete, onProxy, onSett
               <div className="text-[13px] font-medium text-label">Serve through ThinkAloud proxy</div>
               <div className="text-[12px] text-secondary">Instruments the site without code changes. Turn off if the site blocks proxies, then add the snippet below.</div>
             </div>
-            <Switch checked={!!a.proxy} onChange={onProxy} label="Proxy" />
+            <Switch checked={!!a.proxy} onChange={onProxy} label="Serve through ThinkAloud proxy" />
           </div>
           {!a.proxy && (
             <div>
@@ -216,7 +225,6 @@ function AppRow({ a, usedBy, onLog, onOpen, onRebuild, onDelete, onProxy, onSett
           )}
         </div>
       )}
-      <style>{`@keyframes ta-indeterminate { 0% { transform: translateX(-100%) } 100% { transform: translateX(300%) } }`}</style>
     </div>
   );
 }
@@ -241,7 +249,12 @@ function AddApp({ onAdded }: { onAdded: (a: App) => void }) {
   const studyId = detail.study.id;
   const defaultName = () => name.trim() || `Build ${detail.apps.length + 1}`;
 
+  const xhrRef = useRef<XMLHttpRequest | null>(null);
+  // Leaving the page cancels an upload in progress instead of letting it finish unseen.
+  useEffect(() => () => xhrRef.current?.abort(), []);
+
   const upload = (file: File) => {
+    if (progress != null) return; // one upload at a time (a second drop would orphan the first)
     if (!/\.zip$/i.test(file.name)) return setErr('Please choose a .zip file.');
     const parsed = parseEnv(envText);
     if (parsed.error) return setErr(`Environment variables: ${parsed.error}`);
@@ -255,7 +268,9 @@ function AddApp({ onAdded }: { onAdded: (a: App) => void }) {
     xhr.withCredentials = !apiIsCrossOrigin();
     for (const [k, v] of Object.entries(authHeaders())) xhr.setRequestHeader(k, v);
     xhr.upload.onprogress = (e) => e.lengthComputable && setProgress(e.loaded / e.total);
+    xhrRef.current = xhr;
     xhr.onload = () => {
+      xhrRef.current = null;
       setProgress(null);
       try {
         const j = JSON.parse(xhr.responseText);
@@ -270,6 +285,7 @@ function AddApp({ onAdded }: { onAdded: (a: App) => void }) {
       }
     };
     xhr.onerror = () => {
+      xhrRef.current = null;
       setProgress(null);
       setErr('Upload failed. Check your connection.');
     };
@@ -317,12 +333,22 @@ function AddApp({ onAdded }: { onAdded: (a: App) => void }) {
                 if (f) upload(f);
               }}
               onClick={() => progress == null && fileRef.current?.click()}
+              // A real control for keyboard and screen-reader users, not just a drop target.
+              role="button"
+              tabIndex={0}
+              aria-label="Upload a .zip of your project"
+              onKeyDown={(e) => {
+                if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget && progress == null) {
+                  e.preventDefault();
+                  fileRef.current?.click();
+                }
+              }}
               className={cn('flex cursor-pointer flex-col items-center justify-center rounded-[14px] border-[1.5px] border-dashed px-6 py-10 text-center transition-colors duration-200', drag ? 'border-brand-500 bg-brand-500/[0.04]' : 'border-black/15 hover:border-black/25 hover:bg-black/[0.015]')}
               data-testid="dropzone"
             >
               {progress != null ? (
                 <div className="w-full max-w-xs">
-                  <div className="text-[15px] font-medium text-label">Uploading… {Math.round(progress * 100)}%</div>
+                  <div className="text-[15px] font-medium text-label tabular-nums" role="status">Uploading… {Math.round(progress * 100)}%</div>
                   <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-fill"><div className="h-full rounded-full bg-brand-500 transition-[width] duration-200" style={{ width: `${progress * 100}%` }} /></div>
                 </div>
               ) : (
@@ -348,7 +374,7 @@ function AddApp({ onAdded }: { onAdded: (a: App) => void }) {
                 <div className="text-[13px] font-medium">Serve through ThinkAloud proxy</div>
                 <div className="text-[12px] text-secondary">Recommended. Records clicks and replays without changing your site.</div>
               </div>
-              <Switch checked={proxy} onChange={setProxy} label="Proxy" />
+              <Switch checked={proxy} onChange={setProxy} label="Serve through ThinkAloud proxy" />
             </div>
             <Button onClick={submitJson} loading={busy} data-testid="add-url">Add website</Button>
           </>
@@ -377,7 +403,7 @@ function AddApp({ onAdded }: { onAdded: (a: App) => void }) {
             )}
           </div>
         )}
-        {err && <Callout tone="error" icon={<AlertCircle className="size-4" />}>{err}</Callout>}
+        {err && <div role="alert"><Callout tone="error" icon={<AlertCircle className="size-4" />}>{err}</Callout></div>}
       </div>
     </div>
   );

@@ -1,10 +1,21 @@
-import type { Protocol, Question, Step } from '@thinkaloud/shared';
+import {
+  DEFAULT_CONSENT,
+  HOVER_MAX_MS,
+  MAX_OBSERVATIONS,
+  MAX_OBSERVATION_RULES,
+  observationPatternProblem,
+  type ObservationItem,
+  type ObservationRule,
+  type Protocol,
+  type Question,
+  type Step,
+} from '@thinkaloud/shared';
 
 export type IssueLevel = 'error' | 'warning' | 'info';
 export interface LocalIssue {
   stepId?: string;
-  /** 'general' | 'moderation' | 'consent' for non-step sections */
-  section?: 'general' | 'moderation' | 'consent';
+  /** 'general' | 'moderation' | 'consent' | 'observe' for non-step sections */
+  section?: 'general' | 'moderation' | 'consent' | 'observe';
   level: IssueLevel;
   message: string;
 }
@@ -61,6 +72,8 @@ export function validateStep(s: Step, i: number): LocalIssue[] {
           }
         }
       }
+      if (s.softLimitSec && s.timeLimitSec && s.softLimitSec >= s.timeLimitSec)
+        out.push({ stepId: s.id, level: 'warning', message: `${label}: the check-in comes at or after the time limit, so it never happens. Make it shorter than the time limit.` });
       if (s.instruction && REVEALING.test(s.instruction)) out.push({ stepId: s.id, level: 'warning', message: `${label}: instruction names a UI control. Describe the goal, not the path.` });
       if (s.instruction && LEADING.some((r) => r.test(s.instruction))) out.push({ stepId: s.id, level: 'warning', message: `${label}: instruction may be leading.` });
       s.postTaskQuestions?.forEach((q, j) => checkQuestion(q, s.id, `${label} › follow-up ${j + 1}`, out));
@@ -81,6 +94,99 @@ export function validateStep(s: Step, i: number): LocalIssue[] {
   return out;
 }
 
+// ── Observation checklist ────────────────────────────────────────────────────
+
+/** Can the browser parse this as a CSS selector? (The tested app's own engine decides in the end.) */
+export function selectorProblem(selector: string): string | null {
+  const sel = selector.trim();
+  if (!sel) return null;
+  if (/[<{}\n\r]/.test(sel)) return 'This is not a CSS selector';
+  try {
+    document.createDocumentFragment().querySelector(sel);
+    return null;
+  } catch {
+    return 'This is not a valid CSS selector';
+  }
+}
+
+/** Why an observation rule cannot be used as it is (null = fine). Mirrors the server's checks. */
+export function observationRuleProblem(r: ObservationRule): string | null {
+  switch (r.type) {
+    case 'said_matches':
+      return r.pattern.trim() ? observationPatternProblem(r.pattern) : 'Enter the words to listen for';
+    case 'url_matches':
+      return r.pattern.trim() ? observationPatternProblem(r.pattern) : 'Enter a URL pattern';
+    case 'element_visible':
+      return r.selector.trim() ? selectorProblem(r.selector) : 'Enter a CSS selector';
+    case 'text_visible':
+      return r.text.trim() ? null : 'Enter the text to look for';
+    case 'custom_event':
+      return r.name.trim() ? null : 'Enter the event name';
+    case 'click_matches':
+    case 'hover_matches':
+      if (!r.selector?.trim() && !r.text?.trim()) return 'Enter a selector, a text, or both';
+      return selectorProblem(r.selector ?? '');
+  }
+}
+
+export const slugId = (s: string) =>
+  s
+    .trim()
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+
+function validateObservations(p: Protocol): LocalIssue[] {
+  const out: LocalIssue[] = [];
+  const items = p.observations ?? [];
+  const stepIds = new Set(p.steps.map((s) => s.id));
+  const seen = new Set<string>();
+  items.forEach((it, i) => {
+    const label = it.label.trim() || `Observation ${i + 1}`;
+    if (!it.label.trim()) out.push({ section: 'observe', level: 'warning', message: `Observation ${i + 1} has no name. It is saved as "Observation ${i + 1}".` });
+    if (!it.rules.length) out.push({ section: 'observe', level: 'warning', message: `${label}: nothing to look for yet, so it can never be observed.` });
+    const bad = it.rules.filter((r) => observationRuleProblem(r)).length;
+    if (bad) out.push({ section: 'observe', level: 'error', message: `${label}: ${bad === 1 ? 'a rule is' : `${bad} rules are`} incomplete or not valid, and ${bad === 1 ? 'is' : 'are'} not saved until fixed.` });
+    if (it.steps?.length && !it.steps.some((id) => stepIds.has(id))) out.push({ section: 'observe', level: 'warning', message: `${label}: the steps it was limited to no longer exist, so it is watched in every step with the app.` });
+    const id = slugId(it.id);
+    if (id && seen.has(id)) out.push({ section: 'observe', level: 'warning', message: `${label}: another observation uses the export name "${id}". A number is added to keep them apart.` });
+    seen.add(id);
+  });
+  if (items.length > MAX_OBSERVATIONS) out.push({ section: 'observe', level: 'error', message: `A protocol can have at most ${MAX_OBSERVATIONS} observations. The ones after that are not saved.` });
+  return out;
+}
+
+/** The checklist as the server accepts it: usable rules only, unique ids, existing steps. */
+function fitObservations(p: Protocol): ObservationItem[] | undefined {
+  if (!p.observations) return undefined;
+  const stepIds = new Set(p.steps.map((s) => s.id));
+  const used = new Set<string>();
+  return p.observations.slice(0, MAX_OBSERVATIONS).map((it, i) => {
+    const base = slugId(it.id) || slugId(it.label) || `obs_${i + 1}`;
+    let id = base;
+    for (let n = 2; used.has(id); n++) id = `${base}_${n}`;
+    used.add(id);
+    const steps = (it.steps ?? []).filter((s) => stepIds.has(s));
+    return {
+      id,
+      label: it.label.trim().slice(0, 200),
+      ...(it.description?.trim() ? { description: it.description.trim().slice(0, 2000) } : {}),
+      ...(steps.length ? { steps } : {}),
+      rules: it.rules
+        .filter((r) => !observationRuleProblem(r))
+        .slice(0, MAX_OBSERVATION_RULES)
+        .map((r): ObservationRule => {
+          if (r.type === 'click_matches') return { type: r.type, ...(r.selector?.trim() ? { selector: r.selector.trim() } : {}), ...(r.text?.trim() ? { text: r.text.trim() } : {}) };
+          if (r.type === 'hover_matches')
+            return { type: r.type, ...(r.selector?.trim() ? { selector: r.selector.trim() } : {}), ...(r.text?.trim() ? { text: r.text.trim() } : {}), ...(r.minMs ? { minMs: fit(r.minMs, [100, HOVER_MAX_MS], true) } : {}) };
+          return r;
+        }),
+    };
+  });
+}
+
 export function validateProtocol(p: Protocol): LocalIssue[] {
   const out: LocalIssue[] = [];
   if (!p.steps.length) out.push({ level: 'error', section: 'general', message: 'The protocol has no steps yet.' });
@@ -89,6 +195,8 @@ export function validateProtocol(p: Protocol): LocalIssue[] {
   if (!p.intro.trim()) out.push({ level: 'warning', section: 'general', message: 'Intro is empty. Participants should hear the AI disclosure and the think-aloud request.' });
   else if (!/\bAI\b|artificial|automated/i.test(p.intro)) out.push({ level: 'warning', section: 'general', message: 'Intro does not disclose that the moderator is an AI (EU AI Act Art. 50).' });
   if (!p.consent.text.trim()) out.push({ level: 'error', section: 'consent', message: 'Consent text is empty.' });
+  if (!p.consent.version.trim()) out.push({ level: 'warning', section: 'consent', message: `Consent version is empty. It is saved as "${DEFAULT_CONSENT.version}" until you enter one.` });
+  if (p.steps.length > LIMITS.steps) out.push({ level: 'error', section: 'general', message: `A protocol can have at most ${LIMITS.steps} steps.` });
   const ids = new Set<string>();
   p.steps.forEach((s) => {
     if (ids.has(s.id)) out.push({ stepId: s.id, level: 'error', message: `Duplicate step id "${s.id}".` });
@@ -97,6 +205,7 @@ export function validateProtocol(p: Protocol): LocalIssue[] {
   p.steps.forEach((s, i) => out.push(...validateStep(s, i)));
   if (p.moderation.style !== 'unmoderated' && p.moderation.silencePromptSeconds > 0 && p.moderation.silencePromptSeconds < 5)
     out.push({ level: 'warning', section: 'moderation', message: 'Silence nudges under 5 s interrupt natural thinking. 5–15 s is recommended.' });
+  out.push(...validateObservations(p));
   return out;
 }
 
@@ -105,5 +214,82 @@ export function issueCounts(issues: LocalIssue[]) {
     error: issues.filter((i) => i.level === 'error').length,
     warning: issues.filter((i) => i.level === 'warning').length,
     info: issues.filter((i) => i.level === 'info').length,
+  };
+}
+
+// ── Server limits ────────────────────────────────────────────────────────────
+// Mirrors server/src/lib/protocolSchema.ts. A value outside these ranges makes the server reject the
+// whole save (400), which would leave the editor stuck on "Not saved" for a typo in one number field.
+
+export const LIMITS = {
+  steps: 200,
+  title: 300,
+  estimatedMinutes: [1, 600],
+  exploreSeconds: [0, 3600],
+  timeLimitSec: [0, 7200],
+  optimalPathLength: [1, 1000],
+  firstAfterSec: [0, 3600],
+  gapSec: [5, 3600],
+  followUps: [0, 10],
+  silencePromptSeconds: [0, 600],
+  generalPrompts: 10,
+  probes: 30,
+  options: 50,
+  goals: 50,
+  customRules: 50,
+  interviewQuestions: 50,
+  postTaskQuestions: 30,
+  questionnaireItems: 100,
+  successRules: 20,
+  observations: MAX_OBSERVATIONS,
+  observationRules: MAX_OBSERVATION_RULES,
+} as const;
+
+function fit(n: number | undefined, [min, max]: readonly [number, number], integer = false): number | undefined {
+  if (n == null || !Number.isFinite(n)) return undefined;
+  return Math.min(max, Math.max(min, integer ? Math.round(n) : n));
+}
+
+/**
+ * The protocol as it is sent to the server: numbers brought into the ranges the server accepts and
+ * required strings filled. The draft in the editor is left alone (fields settle on blur), so typing
+ * "3" on the way to "30" never fails a save.
+ */
+export function fitServerLimits(p: Protocol): Protocol {
+  return {
+    ...p,
+    title: p.title.slice(0, LIMITS.title),
+    estimatedMinutes: fit(p.estimatedMinutes, LIMITS.estimatedMinutes) ?? 15,
+    ...(p.observations ? { observations: fitObservations(p) } : {}),
+    consent: { ...p.consent, version: p.consent.version.trim().slice(0, 50) || DEFAULT_CONSENT.version },
+    moderation: {
+      ...p.moderation,
+      silencePromptSeconds: fit(p.moderation.silencePromptSeconds, LIMITS.silencePromptSeconds) ?? 0,
+      maxProbesPerStep: fit(p.moderation.maxProbesPerStep, LIMITS.followUps, true) ?? 0,
+    },
+    steps: p.steps.map((s): Step => {
+      const title = s.title.slice(0, LIMITS.title);
+      switch (s.type) {
+        case 'instruction':
+          return { ...s, title, exploreSeconds: fit(s.exploreSeconds, LIMITS.exploreSeconds) };
+        case 'task':
+          return {
+            ...s,
+            title,
+            timeLimitSec: fit(s.timeLimitSec, LIMITS.timeLimitSec),
+            softLimitSec: fit(s.softLimitSec, LIMITS.timeLimitSec),
+            optimalPathLength: fit(s.optimalPathLength, LIMITS.optimalPathLength, true),
+            assistance: s.assistance && {
+              ...s.assistance,
+              firstAfterSec: fit(s.assistance.firstAfterSec, LIMITS.firstAfterSec),
+              gapSec: fit(s.assistance.gapSec, LIMITS.gapSec),
+            },
+          };
+        case 'interview':
+          return { ...s, title, maxFollowUps: fit(s.maxFollowUps, LIMITS.followUps, true) };
+        default:
+          return { ...s, title };
+      }
+    }),
   };
 }

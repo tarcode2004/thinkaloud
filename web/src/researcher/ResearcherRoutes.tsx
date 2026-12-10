@@ -8,13 +8,17 @@ import { LoginPage, SignupPage } from './AuthPages.tsx';
 import StudiesPage from './StudiesPage.tsx';
 import StudyLayout from './study/StudyLayout.tsx';
 import Overview from './study/Overview.tsx';
-import ProtocolEditorRoute, { ProtocolsIndex } from './protocol/ProtocolEditor.tsx';
-import ConsentPage from './consent/ConsentPage.tsx';
-import AppsPage from './study/AppsPage.tsx';
-import VariantsPage from './study/VariantsPage.tsx';
-import RecruitPage from './study/RecruitPage.tsx';
-import BillingPage from './billing/BillingPage.tsx';
 
+// Loaded on demand so the landing and sign-in pages don't ship the editors (Markdown, QR codes, ...).
+// AppShell and StudyLayout wrap their <Outlet> in <Suspense>.
+const protocolEditor = () => import('./protocol/ProtocolEditor.tsx');
+const ProtocolEditorRoute = lazy(protocolEditor);
+const ProtocolsIndex = lazy(() => protocolEditor().then((m) => ({ default: m.ProtocolsIndex })));
+const ConsentPage = lazy(() => import('./consent/ConsentPage.tsx'));
+const AppsPage = lazy(() => import('./study/AppsPage.tsx'));
+const VariantsPage = lazy(() => import('./study/VariantsPage.tsx'));
+const RecruitPage = lazy(() => import('./study/RecruitPage.tsx'));
+const BillingPage = lazy(() => import('./billing/BillingPage.tsx'));
 const ResultsRoutes = lazy(() => import('../analytics/ResultsRoutes.tsx'));
 
 function Home() {
@@ -38,7 +42,7 @@ export default function ResearcherRoutes() {
   return (
     <AuthProvider>
       {/* SF Symbols-like icon weight across the researcher app */}
-      <div className="h-full [&_svg.lucide]:[stroke-width:1.75]">
+      <div className="ta-researcher h-full [&_svg.lucide]:[stroke-width:1.75]">
         <Routes>
           <Route index element={<Home />} />
           <Route path="login" element={<LoginPage />} />

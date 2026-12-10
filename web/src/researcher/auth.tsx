@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router';
 import type { User } from '@thinkaloud/shared';
 import { FullPageSpinner } from '../ui/index.tsx';
+import { setAuthToken } from '../lib/api.ts';
 import { rApi } from './lib.ts';
 
 interface AuthCtx {
@@ -11,6 +12,8 @@ interface AuthCtx {
   signup: (name: string, email: string, password: string) => Promise<User>;
   loginWithGoogle: (credential: string) => Promise<User>;
   logout: () => Promise<void>;
+  /** The server says the session is gone: drop the user so RequireAuth sends them to sign in (and back). */
+  expire: () => void;
 }
 
 const Ctx = createContext<AuthCtx | null>(null);
@@ -51,7 +54,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }, []);
 
-  return <Ctx.Provider value={{ user, loading, login, signup, loginWithGoogle, logout }}>{children}</Ctx.Provider>;
+  const expire = useCallback(() => {
+    setAuthToken(null);
+    setUser(null);
+  }, []);
+
+  const value = useMemo(() => ({ user, loading, login, signup, loginWithGoogle, logout, expire }), [user, loading, login, signup, loginWithGoogle, logout, expire]);
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
 export function useAuth() {

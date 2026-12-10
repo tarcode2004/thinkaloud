@@ -19,6 +19,8 @@ interface ResultsCtx {
   setIncludePreview: (v: boolean) => void;
 }
 const Ctx = createContext<ResultsCtx | null>(null);
+/** The results context, or null outside the results area (a shared session page). */
+export const useResultsOptional = () => useContext(Ctx);
 export const useResults = () => {
   const c = useContext(Ctx);
   if (!c) throw new Error('useResults outside ResultsRoutes');

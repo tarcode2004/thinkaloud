@@ -8,6 +8,8 @@ export const STATUS_LABEL: Record<VoiceStatus, string> = {
   connecting: 'Connecting…',
   muted: 'Microphone off',
   offline: 'On-screen mode',
+  paused: 'Paused — you’re offline',
+  on_hold: 'Paused',
   speaking: 'Speaking',
   listening: 'Listening…',
   heard: 'Got it — thinking…',

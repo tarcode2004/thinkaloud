@@ -36,7 +36,14 @@ html, body { min-height: 100%; }
 body { @apply bg-canvas text-label antialiased; font-feature-settings: 'ss01', 'cv11'; -webkit-font-smoothing: antialiased; }
 .material { @apply bg-white/72 backdrop-blur-xl backdrop-saturate-[1.8] border-separator; }
 .material-dark { @apply bg-black/55 backdrop-blur-2xl backdrop-saturate-[1.8]; }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+/* iteration-count: without it, looping animations (spinners, pulses) would strobe at the shortened duration. */
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
+
+/* Researcher app: one visible keyboard focus ring for every control that doesn't draw its own. */
+/* In the base layer so a control's own utilities (e.g. Button's focus ring + outline-none) still win. */
+@layer base {
+  .ta-researcher :where(a, button, [role='button'], [role='switch'], summary, input[type='range'], input[type='checkbox'], input[type='radio']):focus-visible { outline: 2px solid var(--color-brand-500); outline-offset: 2px; }
+}
 
 .prose-ta h1 { @apply text-xl font-semibold mt-4 mb-2; }
 .prose-ta h2 { @apply text-lg font-semibold mt-4 mb-2; }
@@ -56,6 +63,8 @@ body { @apply bg-canvas text-label antialiased; font-feature-settings: 'ss01', '
 @keyframes ta-bar { 0%,100% { transform: scaleY(.35) } 50% { transform: scaleY(1) } }
 @keyframes ta-toast { 0% { opacity: 0; transform: translateY(-6px) scale(.98) } 8%,88% { opacity: 1; transform: none } 100% { opacity: 0; transform: translateY(-4px) } }
 @keyframes ta-sheet { from { opacity: 0; transform: translateY(8px) scale(.98) } to { opacity: 1; transform: none } }
+/* Indeterminate progress (app builds). */
+@keyframes ta-indeterminate { 0% { transform: translateX(-100%) } 100% { transform: translateX(300%) } }
 @keyframes ta-flash { 0%, 30% { box-shadow: 0 0 0 3px rgb(0 113 227 / .28); background-color: rgb(0 113 227 / .06) } 100% { box-shadow: 0 0 0 0 rgb(0 113 227 / 0); background-color: var(--color-fill) } }
 
 /* Long-form documents participants read (consent forms): readable measure, calm rhythm. */

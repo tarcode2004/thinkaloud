@@ -21,7 +21,7 @@ import { safeMarkdown } from '../../lib/markdown.ts';
 import { timeAgo } from '../../lib/hooks.ts';
 import { Button, cn, FullPageSpinner, Input, Modal, Textarea } from '../../ui/index.tsx';
 import { useToast } from '../../ui/toast.tsx';
-import { Callout, FormSection, Group, NumberInput, Row, Segmented, Switch } from '../components/index.tsx';
+import { Callout, ConfirmDialog, FormSection, Group, NumberInput, Row, Segmented, Switch } from '../components/index.tsx';
 import { errorMessage } from '../lib.ts';
 import { useStudy } from '../study/StudyContext.tsx';
 import { ConsentChecks } from './ConsentChecks.tsx';
@@ -33,6 +33,12 @@ const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} M
 /** Strip empty options before saving (the editor keeps them while typing). */
 const clean = (f: ConsentForm): ConsentForm => ({ ...f, fields: f.fields.map((x) => (x.options ? { ...x, options: x.options.map((o) => o.trim()).filter(Boolean) } : x)) });
 const contentOf = (f: ConsentForm) => consentContent(clean(f)) + (f.enabled ? '1' : '0');
+/** The parts of the form the researcher edits here (everything else is owned by the server). */
+const edits = (f: ConsentForm) => ({ enabled: f.enabled, title: f.title, text: f.text, fields: f.fields, signature: f.signature, minAge: f.minAge, requireScroll: f.requireScroll });
+
+// Unsaved edits survive a visit to another tab of the study (this page saves on demand, and the
+// router cannot block in-app navigation). Kept in memory per study; a reload asks before leaving.
+const drafts = new Map<string, { draft: ConsentForm; base: string }>();
 
 export default function ConsentPage() {
   const { detail } = useStudy();
@@ -44,6 +50,10 @@ export default function ConsentPage() {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [confirmUpload, setConfirmUpload] = useState<File | null>(null);
+  const [confirmTemplate, setConfirmTemplate] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [restored, setRestored] = useState(false);
+  const [loadKey, setLoadKey] = useState(0);
   const [mode, setMode] = useState<'write' | 'preview'>('write');
   const [ai, setAi] = useState<{ busy: boolean; result: ConsentCheckResult | null; content: string; error?: string | null }>({ busy: false, result: null, content: '' });
   const [rewriteOpen, setRewriteOpen] = useState(false);
@@ -53,17 +63,39 @@ export default function ConsentPage() {
   const textRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
+    let alive = true;
+    setLoadErr(null);
     api
       .get<ConsentFormResponse>(`/api/studies/${studyId}/consent`)
       .then((r) => {
+        if (!alive) return;
         setSaved(r);
-        setDraft(r.form);
+        // Edits left unsaved earlier are restored, unless the saved form changed underneath them.
+        const kept = drafts.get(studyId);
+        const restore = kept && kept.base === contentOf(r.form) ? kept.draft : null;
+        drafts.delete(studyId);
+        setDraft(restore ? { ...r.form, ...edits(restore) } : r.form);
+        setRestored(Boolean(restore));
         if (r.form.lastCheck) setAi({ busy: false, result: r.form.lastCheck, content: '' });
       })
-      .catch((e) => setLoadErr(errorMessage(e)));
-  }, [studyId]);
+      .catch((e) => alive && setLoadErr(errorMessage(e)));
+    return () => {
+      alive = false;
+    };
+  }, [studyId, loadKey]);
 
   const dirty = Boolean(saved && draft && contentOf(saved.form) !== contentOf(draft));
+  const latest = useRef({ saved, draft, dirty });
+  latest.current = { saved, draft, dirty };
+  useEffect(
+    () => () => {
+      const { saved, draft, dirty } = latest.current;
+      if (!dirty || !saved || !draft) return;
+      drafts.set(studyId, { draft, base: contentOf(saved.form) });
+      toast('Your consent changes aren’t saved yet. They’ll be here when you come back to Consent.', 'info');
+    },
+    [studyId, toast],
+  );
   useEffect(() => {
     if (!dirty) return;
     const h = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -75,7 +107,7 @@ export default function ConsentPage() {
   const live = useMemo(() => (draft && capture ? lintConsent(draft.text, capture) : null), [draft, capture]);
   const html = useMemo(() => (draft && mode === 'preview' ? safeMarkdown(draft.text) : ''), [draft, mode]);
 
-  if (loadErr) return <div className="mx-auto max-w-xl px-8 py-16"><Callout tone="error" icon={<AlertTriangle className="size-4" />} title="Consent form couldn’t load">{loadErr}</Callout></div>;
+  if (loadErr) return <div className="mx-auto max-w-xl px-8 py-16"><Callout tone="error" icon={<AlertTriangle className="size-4" />} title="Consent form couldn’t load">{loadErr} <button className="font-medium text-brand-500 hover:underline" onClick={() => setLoadKey((k) => k + 1)}>Try again</button></Callout></div>;
   if (!saved || !draft || !live || !capture) return <FullPageSpinner />;
 
   const set = (patch: Partial<ConsentForm>) => setDraft((d) => (d ? { ...d, ...patch } : d));
@@ -84,10 +116,13 @@ export default function ConsentPage() {
     setSaving(true);
     try {
       const f = clean(draft);
-      const r = await api.put<ConsentFormResponse>(`/api/studies/${studyId}/consent`, { enabled: f.enabled, title: f.title, text: f.text, fields: f.fields, signature: f.signature, minAge: f.minAge, requireScroll: f.requireScroll });
+      const sent = contentOf(draft);
+      const r = await api.put<ConsentFormResponse>(`/api/studies/${studyId}/consent`, edits(f));
       const bumped = r.form.version !== saved.form.version;
       setSaved(r);
-      setDraft(r.form);
+      // Anything typed while the request was in flight stays in the editor (and stays unsaved).
+      setDraft((d) => (d && contentOf(d) !== sent ? { ...r.form, ...edits(d) } : r.form));
+      setRestored(false);
       toast(bumped ? `Saved as version ${r.form.version}` : 'Saved');
     } catch (e) {
       toast(errorMessage(e), 'error');
@@ -121,6 +156,7 @@ export default function ConsentPage() {
     else void upload(file);
   };
   const onDrop = (e: DragEvent) => {
+    if (!e.dataTransfer.files?.length) return; // a text drop: let the editor handle it
     e.preventDefault();
     setDragging(false);
     pick(e.dataTransfer.files?.[0]);
@@ -131,6 +167,7 @@ export default function ConsentPage() {
       const r = await api.del<ConsentFormResponse>(`/api/studies/${studyId}/consent/document`);
       setSaved(r);
       setDraft((d) => (d ? { ...d, documentId: null, version: r.form.version, hash: r.form.hash } : r.form));
+      setConfirmRemove(false);
       toast('Original removed. The text stays.');
     } catch (e) {
       toast(errorMessage(e), 'error');
@@ -176,6 +213,7 @@ export default function ConsentPage() {
             {usedVersions ? `Version ${usedVersions}` : 'Not saved yet'}
             {saved.form.updatedAt ? ` · saved ${timeAgo(saved.form.updatedAt)}` : ''}
           </span>
+          {dirty && <span className="text-[13px] font-medium text-[#c93400]" role="status" data-testid="consent-unsaved">{restored ? 'Unsaved changes restored' : 'Unsaved changes'}</span>}
           {(saved.form.history?.length ?? 0) > 0 && (
             <button type="button" onClick={() => setHistoryOpen(true)} className="grid size-8 place-items-center rounded-full text-secondary hover:bg-black/[0.05]" aria-label="Version history" title="Version history">
               <History className="size-4" />
@@ -216,7 +254,7 @@ export default function ConsentPage() {
                 <Button size="sm" variant="secondary" icon={<Upload className="size-3.5" />} loading={uploading} onClick={() => fileRef.current?.click()}>
                   Upload document
                 </Button>
-                <button type="button" onClick={() => set({ text: DEFAULT_CONSENT_DOCUMENT })} className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[13px] text-secondary hover:bg-black/[0.05]" title="Replace the text with the ThinkAloud template">
+                <button type="button" onClick={() => (draft.text.trim() && draft.text.trim() !== DEFAULT_CONSENT_DOCUMENT.trim() ? setConfirmTemplate(true) : set({ text: DEFAULT_CONSENT_DOCUMENT }))} className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[13px] text-secondary hover:bg-black/[0.05]" title="Replace the text with the ThinkAloud template">
                   <RotateCcw className="size-3" /> Template
                 </button>
               </div>
@@ -230,7 +268,7 @@ export default function ConsentPage() {
                   <button type="button" onClick={() => void apiDownload(`/api/studies/${studyId}/consent/document`, doc.filename).catch((e) => toast(errorMessage(e), 'error'))} className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium text-brand-500 hover:bg-brand-500/10">
                     <Download className="size-3.5" /> Download
                   </button>
-                  <button type="button" onClick={removeOriginal} className="grid size-6 place-items-center rounded-full text-tertiary hover:bg-black/[0.05] hover:text-label" aria-label="Remove original">
+                  <button type="button" onClick={() => setConfirmRemove(true)} className="grid size-6 place-items-center rounded-full text-tertiary hover:bg-black/[0.05] hover:text-label" aria-label="Remove original document" title="Remove original document">
                     <X className="size-3.5" />
                   </button>
                 </span>
@@ -239,10 +277,12 @@ export default function ConsentPage() {
             <div
               className={cn('relative transition-colors', dragging && 'bg-brand-500/[0.04]')}
               onDragOver={(e) => {
+                // Only files: dragging selected text inside the editor must not show the upload target.
+                if (!Array.from(e.dataTransfer.types).includes('Files')) return;
                 e.preventDefault();
                 setDragging(true);
               }}
-              onDragLeave={() => setDragging(false)}
+              onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDragging(false)}
               onDrop={onDrop}
             >
               {mode === 'write' ? (
@@ -354,6 +394,14 @@ export default function ConsentPage() {
       >
         <p className="text-[15px] leading-relaxed text-secondary">The text extracted from <b className="text-label">{confirmUpload?.name}</b> replaces what is in the editor now. Earlier saved versions stay in the history.</p>
       </Modal>
+
+      <ConfirmDialog open={confirmTemplate} onClose={() => setConfirmTemplate(false)} onConfirm={() => (set({ text: DEFAULT_CONSENT_DOCUMENT }), setMode('write'), setConfirmTemplate(false))} title="Replace with the template?" confirmLabel="Replace" danger={false}>
+        The ThinkAloud template replaces the text in the editor. Nothing changes for participants until you save, and earlier saved versions stay in the history.
+      </ConfirmDialog>
+
+      <ConfirmDialog open={confirmRemove} onClose={() => setConfirmRemove(false)} onConfirm={removeOriginal} title="Remove the original document?" confirmLabel="Remove">
+        Participants will no longer be able to download <b className="text-label">{doc?.filename}</b>. The text in the editor stays.
+      </ConfirmDialog>
 
       <RewriteModal open={rewriteOpen} onClose={() => setRewriteOpen(false)} studyId={studyId} text={draft.text} onApply={(text) => (set({ text }), setMode('preview'), toast('Plain-language version applied. Review it, then save.'))} />
 

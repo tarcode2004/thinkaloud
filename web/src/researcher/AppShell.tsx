@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { BookOpen, ChevronsUpDown, CreditCard, FlaskConical, LayoutGrid, LogOut, Menu as MenuIcon, X } from 'lucide-react';
 import type { BillingOverview } from '@thinkaloud/shared';
-import { cn } from '../ui/index.tsx';
+import { cn, FullPageSpinner } from '../ui/index.tsx';
 import { Logo, Menu, MenuItem } from './components/index.tsx';
 import { useAuth } from './auth.tsx';
 import { rApi, STATUS_META, type StudySummary } from './lib.ts';
@@ -17,9 +17,16 @@ export default function AppShell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const loc = useLocation();
   useEffect(() => setMobileOpen(false), [loc.pathname]);
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMobileOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileOpen]);
   const billing = useBillingOverview().data;
   return (
     <div className="flex min-h-screen bg-canvas">
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[70] focus:rounded-full focus:bg-surface focus:px-4 focus:py-2 focus:text-[14px] focus:font-medium focus:text-brand-500 focus:shadow-[0_4px_20px_rgba(0,0,0,.15)]">Skip to content</a>
       <aside className="material sticky top-0 hidden h-screen w-60 shrink-0 border-r lg:block">
         <Sidebar billing={billing} />
       </aside>
@@ -33,14 +40,16 @@ export default function AppShell() {
       )}
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="material sticky top-0 z-30 flex h-12 items-center gap-3 border-b px-4 lg:hidden">
-          <button onClick={() => setMobileOpen((o) => !o)} className="rounded-full p-1.5 hover:bg-black/[0.05]" aria-label="Menu">
+          <button onClick={() => setMobileOpen((o) => !o)} className="rounded-full p-1.5 hover:bg-black/[0.05]" aria-label={mobileOpen ? 'Close menu' : 'Open menu'} aria-expanded={mobileOpen}>
             {mobileOpen ? <X className="size-5" /> : <MenuIcon className="size-5" />}
           </button>
           <Logo />
         </div>
-        <main className="min-w-0 flex-1">
+        <main id="main" tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
           {billing?.enabled && billing.blockReason && loc.pathname !== '/billing' && <PlanBanner billing={billing} />}
-          <Outlet />
+          <Suspense fallback={<FullPageSpinner />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>
@@ -74,15 +83,15 @@ function Sidebar({ billing }: { billing: BillingOverview | null }) {
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-14 items-center px-5">
-        <Link to="/studies"><Logo /></Link>
+        <Link to="/studies" aria-label="ThinkAloud, all studies"><Logo /></Link>
       </div>
-      <nav className="space-y-px px-3 py-1">
+      <nav aria-label="Main" className="space-y-px px-3 py-1">
         <SideLink to="/studies" end icon={<LayoutGrid className="size-4" />}>Studies</SideLink>
         {billing?.enabled && <SideLink to="/billing" icon={<CreditCard className="size-4" />}>Billing</SideLink>}
       </nav>
       {recent.length > 0 && (
-        <div className="mt-4 min-h-0 flex-1 overflow-y-auto px-3">
-          <div className="px-2.5 pb-1 text-[11px] font-semibold text-tertiary">Recent</div>
+        <nav aria-label="Recent studies" className="mt-4 min-h-0 flex-1 overflow-y-auto px-3">
+          <div className="px-2.5 pb-1 text-[11px] font-semibold text-secondary">Recent</div>
           <div className="space-y-px">
             {recent.map((s) => (
               <NavLink
@@ -92,22 +101,22 @@ function Sidebar({ billing }: { billing: BillingOverview | null }) {
                   cn('flex items-center gap-2 rounded-[7px] px-2.5 py-[5px] text-[13px] transition-colors', isActive ? 'bg-black/[0.06] text-label' : 'text-label/80 hover:bg-black/[0.03]')
                 }
               >
-                <span className={cn('size-1.5 shrink-0 rounded-full', STATUS_META[s.status]?.dot ?? 'bg-tertiary')} />
+                <span className={cn('size-1.5 shrink-0 rounded-full', STATUS_META[s.status]?.dot ?? 'bg-tertiary')} role="img" aria-label={STATUS_META[s.status]?.label ?? 'Draft'} />
                 <span className="truncate">{s.name}</span>
               </NavLink>
             ))}
           </div>
-        </div>
+        </nav>
       )}
       {recent.length === 0 && <div className="flex-1" />}
       <div className="border-t border-separator p-3">
-        <a href="#guide" onClick={(e) => { e.preventDefault(); nav('/studies?guide=1'); }} className="flex items-center gap-2 rounded-[7px] px-2.5 py-[5px] text-[13px] text-label/80 hover:bg-black/[0.03]">
+        <Link to="/studies?guide=1" className="flex items-center gap-2 rounded-[7px] px-2.5 py-[5px] text-[13px] text-label/80 hover:bg-black/[0.03]">
           <BookOpen className="size-4 text-secondary" /> Quick-start guide
-        </a>
+        </Link>
         <Menu
           className="bottom-full mb-1.5 w-56"
           trigger={({ toggle }) => (
-            <button onClick={toggle} className="mt-1 flex w-full items-center gap-2.5 rounded-[9px] px-2 py-1.5 text-left hover:bg-black/[0.03]" data-testid="user-menu">
+            <button onClick={toggle} aria-haspopup="true" aria-label={`Account: ${user?.name || user?.email || ''}`} className="mt-1 flex w-full items-center gap-2.5 rounded-[9px] px-2 py-1.5 text-left hover:bg-black/[0.03]" data-testid="user-menu">
               {user?.avatarUrl ? (
                 <img src={user.avatarUrl} alt="" referrerPolicy="no-referrer" className="size-7 shrink-0 rounded-full bg-fill object-cover" />
               ) : (

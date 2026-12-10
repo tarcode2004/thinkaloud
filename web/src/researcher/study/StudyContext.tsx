@@ -3,7 +3,8 @@ import type { StudyDetail } from '../lib.ts';
 
 export interface StudyCtx {
   detail: StudyDetail;
-  reload: () => Promise<unknown>;
+  /** Re-fetch the study; resolves with the fresh detail (undefined if the request failed). */
+  reload: () => Promise<StudyDetail | undefined>;
   /** Optimistic local update. */
   update: (fn: (d: StudyDetail) => StudyDetail) => void;
 }

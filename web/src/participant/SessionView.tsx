@@ -3,12 +3,13 @@
 // task in writing, the session's steps, and the controls. Under 900 px the panel becomes a bottom
 // sheet in the layout flow (it pushes the app up, never covers it).
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowUp, Check, ChevronDown, ChevronUp, Eye, Keyboard, Mic, MicOff, RotateCw, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, ChevronUp, Eye, Info, Keyboard, Mic, MicOff, Pause, RotateCw, WifiOff, X } from 'lucide-react';
 import type { Question, RealtimeProvider, Step, TaskStep } from '@thinkaloud/shared';
 import { Button, cn, Modal } from '../ui/index.tsx';
 import { VoiceOrb } from './VoiceOrb.tsx';
 import { StatusLabel } from './VoiceStatus.tsx';
 import { QuestionCard, QuestionnaireCard } from './QuestionCards.tsx';
+import { RichText } from './RichText.tsx';
 import type { RunnerState, SessionRunner } from './runner.ts';
 
 const ICON = { strokeWidth: 1.75 } as const;
@@ -18,6 +19,7 @@ export function SessionView({ runner, title, preview, onWithdraw }: { runner: Se
   const frameRef = useCallback((el: HTMLIFrameElement | null) => runner.attachIframe(el), [runner]);
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
+  const closeEnd = useCallback(() => setConfirmWithdraw(false), []);
   const [typing, setTyping] = useState(runner.snapshot.mode === 'text');
   const wide = useMediaQuery('(min-width: 900px)');
   const allowText = runner.mod.allowTextFallback || s.mode !== 'voice';
@@ -40,7 +42,7 @@ export function SessionView({ runner, title, preview, onWithdraw }: { runner: Se
   const onAnswer = (q: Question, a: Parameters<SessionRunner['answerFromScreen']>[2]) => s.card && runner.answerFromScreen(s.card.stepId, q, a);
 
   return (
-    <div className="fixed inset-0 flex flex-col bg-canvas text-label" data-testid="session" data-step={s.step?.id ?? (s.index < 0 ? 'intro' : 'closing')} data-task-phase={s.taskPhase ?? ''} data-app-visible={app ? '1' : '0'} data-orb={s.orb} data-status={s.status} data-mode={s.mode} data-layout={wide ? 'panel' : 'sheet'}>
+    <div className="fixed inset-0 flex flex-col bg-canvas text-label" data-testid="session" data-step={s.step?.id ?? (s.index < 0 ? 'intro' : 'closing')} data-task-phase={s.taskPhase ?? ''} data-app-visible={app ? '1' : '0'} data-orb={s.orb} data-status={s.status} data-mode={s.mode} data-moderated={s.moderated ? '1' : '0'} data-layout={wide ? 'panel' : 'sheet'}>
       {/* The server offers a choice of voice engines only to the owner's previews. */}
       {(preview || s.engine.available.length > 1) && (
         <div className="flex h-7 shrink-0 items-center justify-center gap-2 bg-label text-[12px] font-medium text-white/90" data-testid="preview-banner">
@@ -49,11 +51,11 @@ export function SessionView({ runner, title, preview, onWithdraw }: { runner: Se
         </div>
       )}
 
-      <div className={cn('flex min-h-0 flex-1', wide ? 'flex-row' : 'flex-col')}>
+      <div className={cn('relative flex min-h-0 flex-1', wide ? 'flex-row' : 'flex-col')}>
         <main className="relative min-h-0 min-w-0 flex-1">
           {/* App layer (kept mounted so app state and the probe survive between steps) */}
           {hasApp && (
-            <div className={cn('absolute inset-0 bg-white transition-[opacity,transform] duration-500 ease-apple', app ? 'opacity-100' : 'pointer-events-none scale-[0.985] opacity-0')} aria-hidden={!app}>
+            <div className={cn('absolute inset-0 bg-white transition-[opacity,transform] duration-500 ease-apple', app ? 'opacity-100' : 'pointer-events-none scale-[0.985] opacity-0')} aria-hidden={!app} inert={!app}>
               {s.appFrame.src && (
                 <iframe key={s.appFrame.key} ref={frameRef} src={s.appFrame.src} title="Website being tested" className="h-full w-full border-0" allow="clipboard-read; clipboard-write; fullscreen" data-testid="app-frame" />
               )}
@@ -72,7 +74,7 @@ export function SessionView({ runner, title, preview, onWithdraw }: { runner: Se
           )}
 
           {/* Calm layer: the voice orb, or the question card; manual mode's prompt */}
-          <div className={cn('absolute inset-0 flex flex-col items-center overflow-y-auto px-4 transition-opacity duration-500 ease-apple sm:px-8', app ? 'pointer-events-none opacity-0' : 'opacity-100')} aria-hidden={app}>
+          <div className={cn('absolute inset-0 flex flex-col items-center overflow-y-auto px-4 transition-opacity duration-500 ease-apple sm:px-8', app ? 'pointer-events-none opacity-0' : 'opacity-100')} aria-hidden={app} inert={app}>
             <div className={cn('flex w-full max-w-[760px] flex-1 flex-col items-center', s.card ? 'justify-start pt-6 sm:pt-10' : 'justify-center')}>
               {heroOrb && (
                 <div className="flex flex-col items-center [animation:ta-fade_.4s_ease]">
@@ -87,7 +89,7 @@ export function SessionView({ runner, title, preview, onWithdraw }: { runner: Se
                 <div className="w-full max-w-[640px] pt-10 sm:pt-16" data-testid="manual-panel">
                   {s.notice && <p className="mb-6 rounded-[12px] bg-fill px-4 py-3 text-[14px] text-secondary">{s.notice}</p>}
                   <p className="text-[13px] font-medium text-tertiary">{s.step?.title ?? (s.index < 0 ? 'Welcome' : 'Thank you')}</p>
-                  {s.manualPrompt && <p className="mt-2 whitespace-pre-line text-[24px] font-medium leading-[1.3] tracking-[-0.015em] text-label">{s.manualPrompt}</p>}
+                  {s.manualPrompt && <RichText text={s.manualPrompt} className="mt-2 text-[24px] font-medium leading-[1.3] tracking-[-0.015em] text-label" />}
                 </div>
               )}
 
@@ -108,7 +110,7 @@ export function SessionView({ runner, title, preview, onWithdraw }: { runner: Se
                 </div>
               )}
 
-              {!voice && !(task && s.taskPhase !== 'post') && (
+              {!voice && !s.moderated && !(task && s.taskPhase !== 'post') && (
                 <div className="mt-8 flex w-full max-w-[640px] items-center justify-between gap-3 pb-12">
                   <span className="text-[13px] text-sys-red">{s.manualError}</span>
                   <div className="flex gap-2">
@@ -129,6 +131,19 @@ export function SessionView({ runner, title, preview, onWithdraw }: { runner: Se
           </div>
         </main>
 
+        {/* Paused by the participant: one calm, full-width state over the app and the panel. */}
+        {s.paused && !s.ended && <PausedOverlay onResume={() => runner.resumeSession()} onEnd={() => setConfirmWithdraw(true)} />}
+
+        {/* Connection trouble: said calmly, over whatever is on screen; it disappears by itself. */}
+        {s.link !== 'ok' && !s.ended && <LinkNotice link={s.link} />}
+
+        {/* The session is over and its last data is on the way to the server: say so (not "Connecting…"). */}
+        {s.ended && !withdrawing && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-canvas px-6 [animation:ta-fade_.3s_ease]" role="status" data-testid="saving">
+            <p className="text-[17px] font-medium text-secondary">Saving your session…</p>
+          </div>
+        )}
+
         <SidePanel
           runner={runner}
           s={s}
@@ -142,31 +157,100 @@ export function SessionView({ runner, title, preview, onWithdraw }: { runner: Se
         />
       </div>
 
+      {/* Ending the session: the two ways to stop, side by side — one keeps the data, one deletes it. */}
       <Modal
         open={confirmWithdraw}
-        onClose={() => setConfirmWithdraw(false)}
-        title="Stop and withdraw?"
+        onClose={closeEnd}
+        title="End the session?"
         footer={
-          <>
-            <Button variant="secondary" onClick={() => setConfirmWithdraw(false)}>
-              Keep going
-            </Button>
-            <Button
-              variant="danger"
-              loading={withdrawing}
-              data-testid="confirm-withdraw"
-              onClick={async () => {
-                setWithdrawing(true);
-                await onWithdraw().finally(() => setWithdrawing(false));
-              }}
-            >
-              Stop and delete my data
-            </Button>
-          </>
+          <Button variant="secondary" onClick={closeEnd} data-testid="end-keep-going">
+            Keep going
+          </Button>
         }
       >
-        <p className="text-[15px] leading-relaxed text-secondary">The session ends right away and everything recorded so far — audio, screen activity and answers — is deleted. That’s completely fine and you won’t be asked why.</p>
+        <p className="text-[15px] leading-relaxed text-secondary">You can stop at any time. Choose what happens to what you’ve done so far.</p>
+        <div className="mt-4 space-y-3" data-testid="end-choices">
+          <button
+            className="block w-full rounded-[18px] border border-separator bg-surface p-4 text-left transition-colors hover:bg-black/[0.03] focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-500/20 disabled:opacity-50"
+            disabled={withdrawing}
+            data-testid="confirm-finish-early"
+            onClick={() => {
+              setConfirmWithdraw(false);
+              void runner.finishEarly('button');
+            }}
+          >
+            <span className="block text-[17px] font-semibold tracking-[-0.01em] text-label">Finish early — keep what I’ve done so far</span>
+            <span className="mt-1 block text-[14px] leading-snug text-secondary">The session ends now. Your recording and your answers up to this point are saved, and nothing more is asked.</span>
+          </button>
+          <button
+            className="block w-full rounded-[18px] border border-separator bg-surface p-4 text-left transition-colors hover:bg-sys-red/[0.04] focus:outline-none focus-visible:ring-4 focus-visible:ring-sys-red/20 disabled:opacity-50"
+            disabled={withdrawing}
+            data-testid="confirm-withdraw"
+            onClick={async () => {
+              setWithdrawing(true);
+              await onWithdraw().finally(() => setWithdrawing(false));
+            }}
+          >
+            <span className="block text-[17px] font-semibold tracking-[-0.01em] text-sys-red">{withdrawing ? 'Deleting…' : 'Withdraw — delete my recording and answers'}</span>
+            <span className="mt-1 block text-[14px] leading-snug text-secondary">The session ends now and everything recorded so far — audio, screen activity and answers — is deleted. That’s completely fine and you won’t be asked why.</span>
+          </button>
+        </div>
       </Modal>
+    </div>
+  );
+}
+
+// ── Paused ───────────────────────────────────────────────────────────────────
+
+/** The participant paused: nothing is listened to and no time runs. Covers the app and the panel until they resume. */
+function PausedOverlay({ onResume, onEnd }: { onResume: () => void; onEnd: () => void }) {
+  return (
+    <section className="absolute inset-0 z-30 flex items-center justify-center bg-canvas/85 px-6 backdrop-blur-2xl [animation:ta-fade_.3s_ease]" aria-labelledby="ta-paused-title" data-testid="paused">
+      <div className="w-full max-w-[440px] text-center">
+        <h2 id="ta-paused-title" className="text-[34px] font-bold leading-tight tracking-[-0.022em] text-label">
+          Paused.
+        </h2>
+        <p className="mt-2 text-[17px] leading-relaxed text-secondary" role="status">
+          Nothing you say is being listened to. The timer has stopped, and you’ll pick up exactly where you left off.
+        </p>
+        <Button size="lg" className="mt-8 min-w-[160px]" onClick={onResume} autoFocus data-testid="resume-session">
+          Resume
+        </Button>
+        <p className="mt-5 text-[13px] text-tertiary">
+          Need to leave?{' '}
+          <button className="font-medium text-brand-500 hover:underline" onClick={onEnd} data-testid="paused-end">
+            Finish early
+          </button>{' '}
+          keeps what you’ve done so far.
+        </p>
+      </div>
+    </section>
+  );
+}
+
+// ── Connection notice ────────────────────────────────────────────────────────
+
+/** `offline`: the device has no connection and the session is paused; `voice`: only the moderator's voice is reconnecting. */
+function LinkNotice({ link }: { link: 'offline' | 'voice' }) {
+  const offline = link === 'offline';
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-3 z-30 flex justify-center px-4">
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid={offline ? 'offline-notice' : 'voice-notice'}
+        className="pointer-events-auto flex max-w-[460px] items-start gap-3 rounded-[18px] bg-surface px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,.04),0_8px_28px_rgba(0,0,0,.10)] [animation:ta-fade_.3s_ease]"
+      >
+        {offline ? (
+          <WifiOff className="mt-0.5 size-[18px] shrink-0 text-secondary" {...ICON} />
+        ) : (
+          <span className="mt-[7px] size-2 shrink-0 rounded-full bg-sys-orange [animation:ta-pulse_1.6s_ease-in-out_infinite]" aria-hidden />
+        )}
+        <p className="text-[14px] leading-snug text-secondary">
+          <span className="font-semibold text-label">{offline ? 'You’re offline.' : 'Reconnecting to the moderator…'}</span>{' '}
+          {offline ? 'Your session is paused and will continue when the connection is back.' : 'This takes a moment. You don’t need to do anything.'}
+        </p>
+      </div>
     </div>
   );
 }
@@ -237,10 +321,16 @@ function SidePanel(p: PanelProps) {
   const mic = () => runner.micMeter?.read() ?? 0;
   const out = () => runner.remoteMeter?.read() ?? 0;
 
-  // Voice lost mid-session: the panel is now the only guidance, so the sheet opens.
+  // Voice lost mid-session (or something the participant must read): the panel is now the guidance, so the sheet opens.
   useEffect(() => {
-    if (s.mode === 'manual') setSheetOpen(true);
-  }, [s.mode]);
+    if (s.mode === 'manual' || s.notice || s.micHint) setSheetOpen(true);
+  }, [s.mode, s.notice, s.micHint]);
+
+  // After one of our own controls was used (mute, a task button, the type box closed), the keyboard
+  // goes back to the tested app — unless the participant is typing in one of our fields.
+  const refocusApp = (e: React.MouseEvent) => {
+    if (!(e.target as HTMLElement).closest('input, textarea, select, [contenteditable="true"]')) runner.focusAppSoon();
+  };
 
   const status = voice && (
     <div className="flex min-w-0 items-center gap-3" data-testid="panel-status">
@@ -253,15 +343,26 @@ function SidePanel(p: PanelProps) {
 
   const body = (
     <>
-      {s.notice && !voice && (
-        <p className="mx-4 mt-4 rounded-[12px] bg-fill px-4 py-3 text-[13px] leading-snug text-secondary" data-testid="dock-notice">
+      {s.notice && (
+        <p className="mx-4 mt-4 rounded-[12px] bg-fill px-4 py-3 text-[13px] leading-snug text-secondary" data-testid="dock-notice" role="status">
           {s.notice}
         </p>
+      )}
+      {s.micHint && (
+        <div className="mx-4 mt-4 flex items-center gap-3 rounded-[12px] bg-fill px-4 py-3" data-testid="mic-hint" role="status">
+          <MicOff className="size-4 shrink-0 text-sys-red" {...ICON} />
+          <p className="min-w-0 flex-1 text-[13px] leading-snug text-secondary">
+            <span className="font-semibold text-label">Your microphone is muted.</span> Unmute to answer{p.allowText ? ', or type your answer' : ''}. The question waits for you.
+          </p>
+          <button className="shrink-0 rounded-full bg-surface px-3 py-1 text-[13px] font-medium text-brand-500 shadow-[0_1px_2px_rgba(0,0,0,.06)] hover:bg-white" onClick={() => runner.toggleMute()} data-testid="mic-hint-unmute">
+            Unmute
+          </button>
+        </div>
       )}
       <CurrentCard runner={runner} s={s} />
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-4">
         <StepList runner={runner} s={s} />
-        <Conversation s={s} />
+        {!s.moderated && <Conversation s={s} />}
       </div>
       <Controls {...p} inTask={inTask} />
     </>
@@ -269,7 +370,7 @@ function SidePanel(p: PanelProps) {
 
   if (wide)
     return (
-      <aside className="flex w-[360px] shrink-0 flex-col border-l border-separator bg-surface" data-testid="panel" aria-label="Session">
+      <aside className="flex w-[360px] shrink-0 flex-col border-l border-separator bg-surface" data-testid="panel" aria-label="Session" onClick={refocusApp}>
         <header className="border-b border-separator px-5 pb-4 pt-4">
           <SessionHeading s={s} title={p.title} />
           {!heroOrb && <div className="mt-3">{status}</div>}
@@ -281,7 +382,7 @@ function SidePanel(p: PanelProps) {
   // Bottom sheet: a compact row that always shows the status, the task and Done.
   const label = taskLabelOf(s);
   return (
-    <aside className="flex max-h-[62vh] shrink-0 flex-col border-t border-separator bg-surface shadow-[0_-4px_16px_rgba(0,0,0,.04)]" data-testid="panel" data-sheet={sheetOpen ? 'open' : 'closed'} aria-label="Session">
+    <aside className="flex max-h-[62vh] shrink-0 flex-col border-t border-separator bg-surface shadow-[0_-4px_16px_rgba(0,0,0,.04)]" data-testid="panel" data-sheet={sheetOpen ? 'open' : 'closed'} aria-label="Session" onClick={refocusApp}>
       <div className="flex items-center gap-2 px-3 py-2">
         {status || <span className="pl-2 text-[13px] font-medium text-secondary">{label ?? stepLabelOf(s)}</span>}
         <button
@@ -293,7 +394,7 @@ function SidePanel(p: PanelProps) {
           {voice && <span className="text-[11px] tabular-nums text-tertiary">{label ?? stepLabelOf(s)}</span>}
           <span className="max-w-full truncate text-[13px] font-medium text-label">{s.step?.title ?? (s.index < 0 ? 'Introduction' : 'Wrapping up')}</span>
         </button>
-        {inTask && !sheetOpen && (
+        {inTask && !s.moderated && !sheetOpen && (
           s.canResume ? (
             <Button variant="secondary" size="sm" onClick={() => runner.resumeTask()} data-testid="back-to-task">
               Back to task
@@ -354,14 +455,15 @@ function CurrentCard({ runner, s }: { runner: SessionRunner; s: RunnerState }) {
     // Written out once it has been said (the task goes active after its reading), right away
     // without voice, or when the participant asks to see it.
     const revealed = !voice || s.taskPhase !== 'briefing' || shownFor === t.id;
-    const left = s.taskDeadline ? Math.max(0, Math.round((s.taskDeadline - Date.now()) / 1000)) : null;
+    // (A person moderating decides when a task is over: no countdown.)
+    const left = s.taskDeadline && !s.moderated ? Math.max(0, Math.round((s.taskDeadline - Date.now()) / 1000)) : null;
     return (
       <section key={t.id} className="mx-4 mt-4 rounded-[18px] bg-fill p-4 [animation:ta-flash_2.6s_cubic-bezier(.32,.72,0,1)]" data-testid="task-text" data-revealed={revealed ? '1' : '0'} aria-labelledby="ta-task-title">
         <div className="flex items-baseline justify-between gap-3 text-[12px]">
           <span className="font-semibold tabular-nums text-brand-500" data-testid="task-label">
             {taskLabelOf(s) ?? 'Task'}
           </span>
-          {s.taskStartedAt && s.taskPhase !== 'post' && <span className="tabular-nums text-tertiary">{left != null ? `${fmt(left)} left` : fmt(elapsed)}</span>}
+          {s.taskStartedAt && s.taskPhase !== 'post' && <span className="tabular-nums text-tertiary">{s.link === 'offline' || s.paused ? 'Paused' : left != null ? `${fmt(left)} left` : fmt(elapsed)}</span>}
           {s.taskPhase === 'post' && <span className="text-tertiary">Finished</span>}
         </div>
         {t.title && (
@@ -370,9 +472,7 @@ function CurrentCard({ runner, s }: { runner: SessionRunner; s: RunnerState }) {
           </h2>
         )}
         {revealed ? (
-          <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-label [animation:ta-fade_.3s_ease]" data-testid="task-instruction-text">
-            {t.instruction}
-          </p>
+          <RichText text={t.instruction} className="mt-2 text-[15px] leading-relaxed text-label [animation:ta-fade_.3s_ease]" data-testid="task-instruction-text" />
         ) : (
           <p className="mt-2 text-[14px] text-secondary">
             Listen to the task…{' '}
@@ -388,11 +488,11 @@ function CurrentCard({ runner, s }: { runner: SessionRunner; s: RunnerState }) {
     return (
       <section key={step.id} className="mx-4 mt-4 rounded-[18px] bg-fill p-4 [animation:ta-flash_2.6s_cubic-bezier(.32,.72,0,1)]" data-testid="task-text" data-revealed="1">
         <div className="flex items-baseline justify-between text-[12px]">
-          <span className="font-semibold text-brand-500">Look around</span>
-          {exploreLeft != null && <span className="tabular-nums text-tertiary">{fmt(exploreLeft)} left</span>}
+          <span className="font-semibold text-brand-500">{step.endWhenClosed ? 'Guided tour' : 'Look around'}</span>
+          {exploreLeft != null && !step.endWhenClosed && <span className="tabular-nums text-tertiary">{fmt(exploreLeft)} left</span>}
         </div>
         <h2 className="mt-0.5 text-[17px] font-semibold leading-snug tracking-[-0.015em] text-label">{step.title}</h2>
-        {runner.mod.style === 'unmoderated' || s.mode === 'manual' ? <p className="mt-2 text-[15px] leading-relaxed text-label">{step.script}</p> : null}
+        {runner.mod.style === 'unmoderated' || s.mode === 'manual' ? <RichText text={step.script} className="mt-2 text-[15px] leading-relaxed text-label" /> : null}
       </section>
     );
   }
@@ -483,10 +583,21 @@ function Conversation({ s }: { s: RunnerState }) {
 
 function Controls({ runner, s, allowText, typing, setTyping, onWithdraw, inTask }: PanelProps & { inTask: boolean }) {
   const voice = s.mode !== 'manual';
+  // The Mute / Pause / Type labels are shown only where the whole row fits (three buttons and up to
+  // two status icons); below that the buttons are icon-only (with aria-labels and tooltips).
+  const icons = Number(runner.eyeTracking) + Number(s.appStatus === 'limited');
+  const labelAt = icons === 0 ? 'hidden @[256px]:inline' : icons === 1 ? 'hidden @[292px]:inline' : 'hidden @[328px]:inline';
+  const canPause = !s.ended && s.index < s.total;
+  const ctl = 'flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2 text-[13px] font-medium transition-colors';
   return (
     <div className="space-y-3 border-t border-separator px-4 pb-4 pt-3">
       {typing && allowText && <TextComposer onSend={(t) => runner.sendText(t)} onClose={s.mode === 'voice' ? () => setTyping(false) : undefined} />}
-      {inTask ? (
+      {s.moderated ? (
+        // A person moderates: they move the session on (from their console, or with this button when they sit here).
+        <Button variant="secondary" className="w-full" onClick={() => runner.moderatedNext()} disabled={s.paused || s.ended} data-testid="moderated-next">
+          {s.index >= s.total ? 'Finish' : 'Next step'}
+        </Button>
+      ) : inTask ? (
         <div className="flex gap-2">
           <Button variant="secondary" onClick={() => runner.skipTask()} data-testid="skip-task">
             Skip
@@ -508,40 +619,71 @@ function Controls({ runner, s, allowText, typing, setTyping, onWithdraw, inTask 
           </Button>
         )
       )}
-      {!inTask && !voice && s.appVisible && (
+      {!inTask && !voice && !s.moderated && s.appVisible && (
         <Button className="w-full" onClick={() => runner.manualContinue()} data-testid="manual-continue">
           Continue
         </Button>
       )}
-      <div className="flex items-center gap-1">
-        {s.mode === 'voice' && (
-          <button
-            onClick={() => runner.toggleMute()}
-            className={cn('flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-colors', s.muted ? 'bg-sys-red/10 text-sys-red' : 'text-secondary hover:bg-black/5')}
-            aria-pressed={s.muted}
-            data-testid="mute"
-          >
-            {s.muted ? <MicOff className="size-4" {...ICON} /> : <Mic className="size-4" {...ICON} />}
-            {s.muted ? 'Unmute' : 'Mute'}
-          </button>
-        )}
-        {allowText && voice && (
-          <button
-            onClick={() => setTyping((t) => !t)}
-            className={cn('flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium text-secondary transition-colors hover:bg-black/5', typing && 'bg-black/5 text-label')}
-            aria-pressed={typing}
-            data-testid="open-composer"
-          >
-            <Keyboard className="size-4" {...ICON} /> Type
-          </button>
-        )}
-        {runner.eyeTracking && (
-          <span className="flex h-8 items-center gap-1.5 px-2 text-[12px] text-tertiary" title="Eye tracking runs on your device; only gaze points are stored">
-            <Eye className="size-4" {...ICON} /> Eye tracking on
-          </span>
-        )}
-        {s.appStatus === 'limited' && <span className="px-2 text-[11px] text-tertiary">Limited tracking on this site</span>}
-        <button onClick={onWithdraw} className="ml-auto shrink-0 rounded-full px-2 py-1 text-[12px] text-tertiary transition-colors hover:bg-black/5 hover:text-sys-red" data-testid="withdraw">
+      {/* One row at every panel width: the labels of Mute / Pause / Type give way first (the icons stay)
+          and status is shown as icons with a tooltip. Below it, the two ways to end the session. */}
+      <div className="@container">
+        <div className="flex items-center gap-1 whitespace-nowrap" data-testid="controls-row">
+          {s.mode === 'voice' && (
+            <button
+              onClick={() => runner.toggleMute()}
+              className={cn(ctl, s.muted ? 'bg-sys-red/10 text-sys-red' : 'text-secondary hover:bg-black/5')}
+              aria-pressed={s.muted}
+              aria-label={s.muted ? 'Unmute microphone' : 'Mute microphone'}
+              title={s.muted ? 'Unmute microphone' : 'Mute microphone'}
+              data-testid="mute"
+            >
+              {s.muted ? <MicOff className="size-4 shrink-0" {...ICON} /> : <Mic className="size-4 shrink-0" {...ICON} />}
+              <span className={labelAt}>{s.muted ? 'Unmute' : 'Mute'}</span>
+            </button>
+          )}
+          {canPause && (
+            <button
+              onClick={() => runner.pause('button')}
+              className={cn(ctl, 'text-secondary hover:bg-black/5')}
+              aria-label="Pause the session"
+              title="Pause: nothing is listened to and the timer stops until you resume"
+              data-testid="pause"
+            >
+              <Pause className="size-4 shrink-0" {...ICON} />
+              <span className={labelAt}>Pause</span>
+            </button>
+          )}
+          {allowText && voice && (
+            <button
+              onClick={() => setTyping((t) => !t)}
+              className={cn(ctl, 'text-secondary hover:bg-black/5', typing && 'bg-black/5 text-label')}
+              aria-pressed={typing}
+              aria-label="Type a message"
+              title="Type a message instead of speaking"
+              data-testid="open-composer"
+            >
+              <Keyboard className="size-4 shrink-0" {...ICON} />
+              <span className={labelAt}>Type</span>
+            </button>
+          )}
+          {runner.eyeTracking && (
+            <span role="img" aria-label="Eye tracking is on" title="Eye tracking is on. It runs on your device; only gaze points are stored." className="flex size-8 shrink-0 items-center justify-center text-tertiary" data-testid="eye-indicator">
+              <Eye className="size-4" {...ICON} />
+            </span>
+          )}
+          {s.appStatus === 'limited' && (
+            <span role="img" aria-label="Limited tracking on this site" title="Limited tracking on this site: clicks inside the website are not recorded." className="flex size-8 shrink-0 items-center justify-center text-tertiary" data-testid="limited-indicator">
+              <Info className="size-4" {...ICON} />
+            </span>
+          )}
+        </div>
+      </div>
+      {/* Leaving: "Finish early" keeps what was recorded, "Stop & withdraw" deletes it. Both open the same choice. */}
+      <div className="-mx-2 flex items-center justify-between gap-2 whitespace-nowrap" data-testid="end-row">
+        <button onClick={onWithdraw} className="shrink-0 rounded-full px-2 py-1 text-[12px] text-tertiary transition-colors hover:bg-black/5 hover:text-label" title="End the session now and keep what you’ve done so far" data-testid="finish-early">
+          Finish early
+        </button>
+        <button onClick={onWithdraw} className="shrink-0 rounded-full px-2 py-1 text-[12px] text-tertiary transition-colors hover:bg-black/5 hover:text-sys-red" title="End the session and delete what was recorded" data-testid="withdraw">
           Stop &amp; withdraw
         </button>
       </div>
@@ -562,14 +704,17 @@ function stepLabelOf(s: RunnerState) {
 
 function TextComposer({ onSend, onClose }: { onSend: (t: string) => void; onClose?: () => void }) {
   const [v, setV] = useState('');
+  const input = useRef<HTMLInputElement | null>(null);
   const send = () => {
     if (!v.trim()) return;
     onSend(v);
     setV('');
+    input.current?.focus(); // (pressing Send must not hand the keyboard to the app mid-conversation)
   };
   return (
     <div className="flex items-center gap-2">
       <input
+        ref={input}
         autoFocus
         value={v}
         onChange={(e) => setV(e.target.value)}

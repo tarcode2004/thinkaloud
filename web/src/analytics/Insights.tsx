@@ -19,10 +19,49 @@ const SEVERITY: Record<InsightX['severity'], { label: string; color: string }> =
   positive: { label: 'Working well', color: '#34c759' },
 };
 
-/** Markdown → HTML with raw HTML escaped (model output is untrusted). */
+const MD_TAGS = new Set(['P', 'UL', 'OL', 'LI', 'STRONG', 'EM', 'B', 'I', 'CODE', 'PRE', 'BLOCKQUOTE', 'BR', 'HR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'A', 'DEL', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD']);
+
+/**
+ * Markdown → HTML for model output. The model reads participant transcripts, so its text is
+ * untrusted: raw HTML is escaped before parsing, and the parsed result is then reduced to an
+ * allowlist of formatting tags. Markdown itself can produce `[x](javascript:…)` links and
+ * auto-loading `![](https://tracker/…)` images, which escaping alone does not stop — links keep
+ * only http(s)/mailto targets and open in a new tab, images become their alt text.
+ */
 function md(s: string) {
   const escaped = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  return marked.parse(escaped, { async: false, gfm: true, breaks: false }) as string;
+  const html = marked.parse(escaped, { async: false, gfm: true, breaks: false }) as string;
+  // An inert document: nothing in it loads or runs while we clean it.
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  const clean = (node: Element) => {
+    for (const el of Array.from(node.children)) {
+      if (el.tagName === 'IMG') {
+        el.replaceWith(doc.createTextNode(el.getAttribute('alt') ?? ''));
+        continue;
+      }
+      if (!MD_TAGS.has(el.tagName)) {
+        // Unknown element: keep its text, drop the element (scripts and styles go entirely).
+        if (/^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED|TEMPLATE|SVG|MATH)$/i.test(el.tagName)) el.remove();
+        else el.replaceWith(doc.createTextNode(el.textContent ?? ''));
+        continue;
+      }
+      const href = el.tagName === 'A' ? (el.getAttribute('href') ?? '').trim() : '';
+      for (const a of Array.from(el.attributes)) el.removeAttribute(a.name);
+      if (el.tagName === 'A') {
+        if (/^(https?:\/\/|mailto:)/i.test(href)) {
+          el.setAttribute('href', href);
+          el.setAttribute('target', '_blank');
+          el.setAttribute('rel', 'noopener noreferrer nofollow');
+        } else {
+          el.replaceWith(doc.createTextNode(el.textContent ?? ''));
+          continue;
+        }
+      }
+      clean(el);
+    }
+  };
+  clean(doc.body);
+  return doc.body.innerHTML;
 }
 
 const PROSE = '[&_p]:my-2 [&_p:first-child]:mt-0 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1 [&_strong]:font-semibold [&_strong]:text-label [&_h2]:mt-4 [&_h2]:text-[17px] [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:font-semibold [&_a]:text-brand-500';
@@ -70,6 +109,20 @@ export default function Insights() {
   const stage = Math.min(STAGES.length - 1, Math.floor(elapsed / 9000));
 
   if (q.loading && !s) return <FullPageSpinner />;
+  // A failed load is not "no synthesis yet": say so instead of inviting a (paid) re-run.
+  if (q.error && !s && !running)
+    return (
+      <ResultsPage title="Insights">
+        <Empty title="Insights couldn't load">
+          {q.error.message}
+          <div className="mt-4">
+            <Button variant="secondary" onClick={() => void q.reload()}>
+              Try again
+            </Button>
+          </div>
+        </Empty>
+      </ResultsPage>
+    );
   const runBtn = (
     <Button onClick={run} loading={running}>
       {s ? 'Run again' : 'Run synthesis'}
@@ -91,11 +144,11 @@ export default function Insights() {
     >
       {running && (
         <Panel className="mb-8 px-6 py-5">
-          <div className="flex items-center justify-between text-[14px]">
+          <div className="flex items-center justify-between text-[14px]" role="status" aria-live="polite">
             <span className="font-medium text-label">{STAGES[stage]}…</span>
             <span className="tabular-nums text-tertiary">{Math.round(elapsed / 1000)}s</span>
           </div>
-          <div className="mt-3 h-1 overflow-hidden rounded-full bg-fill">
+          <div className="mt-3 h-1 overflow-hidden rounded-full bg-fill" aria-hidden>
             <div className="h-full rounded-full bg-brand-500 transition-[width] duration-500 ease-apple" style={{ width: `${Math.min(95, 8 + (elapsed / 60000) * 87)}%` }} />
           </div>
           <p className="mt-2 text-[12px] text-tertiary">Usually takes under a minute. Quotes the model can't back up with the transcript are removed before you see them.</p>
@@ -120,6 +173,7 @@ export default function Insights() {
               <h2 className="mr-2 text-[22px] font-semibold tracking-[-0.015em] text-label">Findings</h2>
               <Segmented
                 size="sm"
+                label="Severity"
                 options={[
                   { value: 'all', label: `All ${s.insights.length}` },
                   ...(['critical', 'major', 'minor', 'positive', 'info'] as const)
@@ -130,7 +184,7 @@ export default function Insights() {
                 onChange={setSev}
               />
               {variants.length > 1 && (
-                <Segmented size="sm" options={[{ value: '', label: 'All variants' }, ...variants.map((v) => ({ value: v.variantId, label: v.name.split(/\s[—-]\s/)[0] }))]} value={variant} onChange={setVariant} />
+                <Segmented size="sm" label="Variant" options={[{ value: '', label: 'All variants' }, ...variants.map((v) => ({ value: v.variantId, label: v.name.split(/\s[—-]\s/)[0] }))]} value={variant} onChange={setVariant} />
               )}
               {tags.length > 0 && (
                 <select value={tag} onChange={(e) => setTag(e.target.value)} className="h-7 rounded-full bg-fill px-3 text-[12px] text-label outline-none" aria-label="Tag">
@@ -188,7 +242,7 @@ function InsightCard({ i, base, task, variant }: { i: InsightX; base: string; ta
         {task && <span className="text-secondary">{task}</span>}
         {variant && <span className="text-secondary">{variant}</span>}
         <span className="text-tertiary tabular-nums">
-          {participants} participant{participants === 1 ? '' : 's'} cited
+          {participants ? `${participants} participant${participants === 1 ? '' : 's'} cited` : 'No citations'}
         </span>
       </div>
       <h3 className="mt-2 text-[20px] font-semibold leading-snug tracking-[-0.015em] text-label">{i.title}</h3>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Button } from '../../ui/index.tsx';
 
@@ -64,7 +64,7 @@ export default function CoachMarks({ steps, autoStart }: { steps: CoachStep[]; a
   useLayoutEffect(() => {
     measure();
     if (!step) return;
-    document.querySelector(step.target)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    document.querySelector(step.target)?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', measure, true);
     return () => {
@@ -73,9 +73,25 @@ export default function CoachMarks({ steps, autoStart }: { steps: CoachStep[]; a
     };
   }, [measure, step]);
 
+  // The tour is a non-modal dialog: focus moves into it so keyboard and screen-reader users can
+  // read and dismiss it, and returns to where they were when it closes.
+  const box = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (i === null) return;
+    const active = document.activeElement as HTMLElement | null;
+    // Never pull focus out of a field someone is typing in (the tour can start by itself).
+    if (active && !box.current?.contains(active) && (active.matches('input, textarea, select') || active.isContentEditable)) return;
+    if (!returnTo.current) returnTo.current = active;
+    box.current?.focus({ preventScroll: true });
+  }, [i]);
+
   const close = useCallback(() => {
     markSeen();
     setI(null);
+    const el = returnTo.current;
+    returnTo.current = null;
+    if (el && el !== document.body && document.contains(el)) el.focus({ preventScroll: true });
   }, []);
   useEffect(() => {
     if (i === null) return;
@@ -86,9 +102,10 @@ export default function CoachMarks({ steps, autoStart }: { steps: CoachStep[]; a
 
   if (i === null || !step) return null;
   const vw = window.innerWidth;
-  const left = rect ? Math.min(Math.max(12, rect.left + rect.width / 2 - W / 2), vw - W - 12) : vw / 2 - W / 2;
+  const w = Math.min(W, vw - 24); // phones narrower than the popover
+  const left = rect ? Math.max(12, Math.min(rect.left + rect.width / 2 - w / 2, vw - w - 12)) : vw / 2 - w / 2;
   const top = rect ? rect.bottom + 12 : 120;
-  const arrowLeft = rect ? Math.min(Math.max(20, rect.left + rect.width / 2 - left), W - 20) : W / 2;
+  const arrowLeft = rect ? Math.min(Math.max(20, rect.left + rect.width / 2 - left), w - 20) : w / 2;
   const last = i === steps.length - 1;
 
   return (
@@ -96,16 +113,20 @@ export default function CoachMarks({ steps, autoStart }: { steps: CoachStep[]; a
       {rect && (
         <div
           aria-hidden
-          className="pointer-events-none fixed z-[60] rounded-full ring-2 ring-brand-500 ring-offset-2 ring-offset-canvas transition-all duration-300 motion-reduce:transition-none"
+          className="pointer-events-none fixed z-[44] rounded-full ring-2 ring-brand-500 ring-offset-2 ring-offset-canvas transition-all duration-300 motion-reduce:transition-none"
           style={{ left: rect.left - 2, top: rect.top - 2, width: rect.width + 4, height: rect.height + 4 }}
         />
       )}
       <div
+        ref={box}
+        tabIndex={-1}
         role="dialog"
         aria-label={`Tour, step ${i + 1} of ${steps.length}: ${step.title}`}
+        aria-describedby="coach-mark-body"
         data-testid="coach-mark"
-        className="fixed z-[61] rounded-[18px] bg-surface p-4 shadow-[0_12px_40px_rgba(0,0,0,.18)] ring-1 ring-black/[0.06] animate-[ta-fade_.2s_ease-out] motion-reduce:animate-none"
-        style={{ left, top, width: W }}
+        // Below sheets (z-50), so "Go live" during the tour is never covered by it.
+        className="fixed z-[45] rounded-[18px] bg-surface p-4 shadow-[0_12px_40px_rgba(0,0,0,.18)] ring-1 ring-black/[0.06] animate-[ta-fade_.2s_ease-out] focus:outline-none motion-reduce:animate-none"
+        style={{ left, top, width: w }}
       >
         <span aria-hidden className="absolute -top-[6px] size-3 rotate-45 bg-surface ring-1 ring-black/[0.06] [clip-path:polygon(0_0,100%_0,0_100%)]" style={{ left: arrowLeft - 6 }} />
         <div className="flex items-start justify-between gap-3">
@@ -115,7 +136,7 @@ export default function CoachMarks({ steps, autoStart }: { steps: CoachStep[]; a
           </button>
         </div>
         <h3 className="mt-1 text-[15px] font-semibold text-label">{step.title}</h3>
-        <p className="mt-1 text-[13px] leading-relaxed text-secondary">{step.body}</p>
+        <p id="coach-mark-body" className="mt-1 text-[13px] leading-relaxed text-secondary">{step.body}</p>
         <div className="mt-3 flex items-center justify-between">
           <button onClick={close} className="text-[13px] text-secondary hover:text-label">Skip tour</button>
           <div className="flex gap-2">

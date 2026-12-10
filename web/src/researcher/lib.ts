@@ -15,6 +15,8 @@ export interface StudyDetail {
   apps: AppBuild[];
   variants: Variant[];
   links: LinkWithUrl[];
+  /** Secret link to the moderator console (/m/<token>); null = turned off. */
+  moderatorUrl?: string | null;
 }
 
 export const rApi = {
@@ -35,8 +37,12 @@ export const rApi = {
     api.get<{ url: string }>(`/api/studies/${id}/preview-url${variantId ? `?variantId=${encodeURIComponent(variantId)}` : ''}`),
 };
 
+/** True when the server no longer recognises the session (cookie expired, signed out elsewhere). */
+export const isSignedOut = (e: unknown) => e instanceof ApiError && e.status === 401 && e.message === 'Not signed in';
+
 export function errorMessage(e: unknown): string {
   if (e instanceof ApiError) {
+    if (isSignedOut(e)) return 'You’ve been signed out. Sign in again to continue.';
     // Only an unknown route means "not implemented"; resource 404s carry their own message ("Study not found").
     if (e.status === 404 && (!e.message || e.message === 'Unknown API route' || e.message === 'Not Found')) return 'This feature is not available on the server yet (404).';
     if (e.status === 503) return e.message || 'AI is not configured on the server (missing OpenAI key).';
@@ -44,6 +50,8 @@ export function errorMessage(e: unknown): string {
     if (Array.isArray(d) && d.length) return `${e.message}: ${d.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('; ')}`;
     return e.message || `Request failed (${e.status})`;
   }
+  // fetch() rejects with a bare TypeError ("Failed to fetch") when the server can't be reached.
+  if (e instanceof TypeError) return 'Can’t reach the server. Check your connection and try again.';
   if (e instanceof Error) return e.message;
   return String(e);
 }
@@ -73,4 +81,24 @@ export function copy(text: string) {
     document.execCommand('copy');
     ta.remove();
   });
+}
+
+// ── Unsaved work ─────────────────────────────────────────────────────────────
+// Editors that save in the background register a flush here, so actions that read the saved state
+// on the server (Preview, Go live) can wait for the latest edits instead of racing the debounce.
+const pendingSaves = new Set<() => Promise<unknown>>();
+
+export function registerPendingSave(flush: () => Promise<unknown>): () => void {
+  pendingSaves.add(flush);
+  return () => void pendingSaves.delete(flush);
+}
+
+/** Resolves once every registered editor has written its edits (or failed trying). */
+export async function flushPendingSaves(): Promise<void> {
+  await Promise.allSettled([...pendingSaves].map((f) => f()));
+}
+
+/** A same-site path for post-login redirects; anything else (e.g. `//evil.example`) falls back. */
+export function safeNextPath(next: string | null | undefined, fallback: string): string {
+  return next && /^\/(?![/\\])/.test(next) ? next : fallback;
 }

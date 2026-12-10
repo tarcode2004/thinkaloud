@@ -61,8 +61,10 @@ export function ConsentFormScreen({
   const endRef = useRef<HTMLDivElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
   const today = useMemo(localDate, []);
-  const needAgeConfirm = c.ageGate && !collectsAge(form);
   const fields = form.fields;
+  // The age gate needs an answer: the age itself, or this confirmation when the form does not ask for
+  // the age or lets participants leave it blank (the server enforces the same rule).
+  const needAgeConfirm = c.ageGate && (!collectsAge(form) || !fields.find((f) => f.builtin === 'age')?.required);
 
   useEffect(() => {
     if (read || !endRef.current || !docRef.current) return;
@@ -100,7 +102,8 @@ export function ConsentFormScreen({
     for (const f of fields) if (f.allowOther && (values[f.id] === OTHER || (Array.isArray(values[f.id]) && (values[f.id] as unknown[]).includes(OTHER))) && !other[f.id]?.trim()) errs[f.id] = 'Please describe in your own words, or choose another option.';
     if (form.signature.mode === 'typed_name' && sigName.trim().length < 2) errs.signature = 'Type your full name to sign.';
     if (form.signature.mode === 'checkbox' && !agreed) errs.agree = 'Please confirm that you agree to take part.';
-    if (needAgeConfirm && !age) errs.ageConfirm = `Please confirm that you are ${form.minAge} or older.`;
+    const mustConfirmAge = needAgeConfirm && v.age == null;
+    if (mustConfirmAge && !age) errs.ageConfirm = `Please confirm that you are ${form.minAge} or older.`;
     setErrors(errs);
     if (!read) {
       setSummary('Please read the information to the end before you agree.');
@@ -117,7 +120,7 @@ export function ConsentFormScreen({
     if (v.underAge) return onUnderAge();
     setSummary(null);
     onAccept({
-      choice: { voice, screen, eyeTracking: eye, ageConfirmed: needAgeConfirm ? age : !v.underAge },
+      choice: { voice, screen, eyeTracking: eye, ageConfirmed: mustConfirmAge ? age : !v.underAge },
       info: v.values,
       signature: form.signature.mode === 'typed_name' ? { mode: 'typed_name', name: sigName.trim(), date: today, agreed: true } : { mode: 'checkbox', date: today, agreed: true },
     });
@@ -194,7 +197,7 @@ export function ConsentFormScreen({
 
       <h2 className="mb-2 ml-5 mt-10 text-[13px] text-secondary">Your choices</h2>
       <div className="overflow-hidden rounded-[18px] bg-surface">
-        <SwitchRow checked={voice} onChange={setVoice} label="Talk with the moderator using my microphone" detail={`Your voice is ${c.storeAudio ? 'recorded and ' : ''}transcribed. Turn this off to type instead.`} testId="opt-voice" />
+        <SwitchRow checked={voice} onChange={setVoice} label={info.moderated ? 'Record what is said during the session' : 'Talk with the moderator using my microphone'} detail={info.moderated ? `What you and the researcher say is ${c.storeAudio ? 'recorded and ' : ''}transcribed.` : `Your voice is ${c.storeAudio ? 'recorded and ' : ''}transcribed. Turn this off to type instead.`} testId="opt-voice" />
         {c.recordScreen && <SwitchRow checked={screen} onChange={setScreen} label="Record my activity on the website" detail="Clicks, scrolling and pages visited. Text you type is masked." testId="opt-screen" />}
         {c.offerEyeTracking && <SwitchRow checked={eye} onChange={setEye} label="Use my webcam to estimate where I look" detail="Optional. Processed on your device — no video is stored." testId="opt-eye" />}
         {needAgeConfirm && (
@@ -242,7 +245,7 @@ export function ConsentFormScreen({
             </>
           )}
         </div>
-        <p className="mx-1 mt-2 text-[13px] leading-relaxed text-tertiary">The moderator is an AI. You can stop at any time with “Stop & withdraw”, and everything recorded is deleted.</p>
+        <p className="mx-1 mt-2 text-[13px] leading-relaxed text-tertiary">{info.moderated ? 'A researcher runs this session.' : 'The moderator is an AI.'} You can stop at any time with “Stop & withdraw”, and everything recorded is deleted.</p>
       </section>
 
       <div ref={summaryRef} role="alert" aria-live="assertive">

@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Copy, Download, MoreHorizontal, Pencil, Plus, QrCode, Trash2 } from 'lucide-react';
+import { Check, Copy, Download, MoreHorizontal, Pencil, Plus, QrCode, Trash2 } from 'lucide-react';
 import QRCode from 'qrcode';
-import type { StudyLink } from '@thinkaloud/shared';
+import type { LinkMode, StudyLink } from '@thinkaloud/shared';
 import { api } from '../../lib/api.ts';
-import { Button, cn, Field, Input, Modal, Select } from '../../ui/index.tsx';
+import { Badge, Button, cn, CopyField, Field, Input, Modal, Select } from '../../ui/index.tsx';
 import { useToast } from '../../ui/toast.tsx';
-import { Callout, Menu, MenuItem, QR, Switch } from '../components/index.tsx';
+import { Callout, ConfirmDialog, Menu, MenuItem, Switch } from '../components/index.tsx';
+import { QR } from '../components/rich.tsx';
 import { copy, errorMessage, type LinkWithUrl } from '../lib.ts';
 import { useStudy } from './StudyContext.tsx';
 
@@ -15,6 +16,7 @@ export default function RecruitPage() {
   const toast = useToast();
   const [editing, setEditing] = useState<LinkWithUrl | 'new' | null>(null);
   const [qr, setQr] = useState<LinkWithUrl | null>(null);
+  const [deleting, setDeleting] = useState<LinkWithUrl | null>(null);
   const prolific = links[0] ? `${links[0].url}?PROLIFIC_PID={{%PROLIFIC_PID%}}&STUDY_ID={{%STUDY_ID%}}&SESSION_ID={{%SESSION_ID%}}` : '';
 
   const setLink = (l: LinkWithUrl) => update((d) => ({ ...d, links: d.links.some((x) => x.id === l.id) ? d.links.map((x) => (x.id === l.id ? { ...x, ...l } : x)) : [...d.links, l] }));
@@ -29,10 +31,11 @@ export default function RecruitPage() {
     }
   };
   const remove = async (l: LinkWithUrl) => {
-    if (l.sessionCount > 0 && !confirm(`${l.sessionCount === 1 ? '1 participant' : `${l.sessionCount} participants`} used this link. Delete it anyway? Their sessions are kept.`)) return;
     try {
       await api.del(`/api/links/${l.id}`);
       update((d) => ({ ...d, links: d.links.filter((x) => x.id !== l.id) }));
+      setDeleting(null);
+      toast('Link deleted');
     } catch (e) {
       toast(errorMessage(e), 'error');
     }
@@ -65,6 +68,7 @@ export default function RecruitPage() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="text-[15px] font-medium">{l.name}</span>
+                    {l.mode === 'moderated' && <Badge tone="brand">Moderated</Badge>}
                     {expired && <span className="text-[12px] text-[#d70015]">Expired</span>}
                     {full && <span className="text-[12px] text-[#c93400]">Full</span>}
                   </div>
@@ -72,31 +76,33 @@ export default function RecruitPage() {
                     <span>{v ? `Variant ${v.name}` : 'Auto-balance across variants'}</span>
                     <span className="tabular-nums">{l.sessionCount}{l.maxParticipants ? ` / ${l.maxParticipants}` : ''} {l.sessionCount === 1 && !l.maxParticipants ? 'participant' : 'participants'}</span>
                     {l.expiresAt && <span>{expired ? 'Expired' : 'Expires'} {new Date(l.expiresAt).toLocaleDateString()}</span>}
-                    {l.redirectUrl && <span className="max-w-64 truncate">Redirects to {new URL(l.redirectUrl, location.href).host}</span>}
+                    {l.redirectUrl && <span className="max-w-64 truncate">Redirects to {hostOf(l.redirectUrl)}</span>}
                   </div>
                 </div>
-                <Switch checked={l.active} onChange={(active) => patch(l, { active })} label="Active" />
-                <Menu align="right" trigger={({ toggle }) => <button onClick={toggle} className="rounded-full p-1.5 text-secondary hover:bg-black/[0.05]" aria-label="More"><MoreHorizontal className="size-4" /></button>}>
+                <Switch checked={l.active} onChange={(active) => patch(l, { active })} label={`${l.name} active`} />
+                <Menu align="right" trigger={({ toggle }) => <button onClick={toggle} className="rounded-full p-1.5 text-secondary hover:bg-black/[0.05]" aria-label={`More actions for ${l.name}`} aria-haspopup="true"><MoreHorizontal className="size-4" /></button>}>
                   {(close) => (
                     <>
                       <MenuItem icon={<Pencil className="size-4" />} onClick={() => { close(); setEditing(l); }}>Edit</MenuItem>
                       <MenuItem icon={<QrCode className="size-4" />} onClick={() => { close(); setQr(l); }}>QR code</MenuItem>
-                      <MenuItem danger icon={<Trash2 className="size-4" />} onClick={() => { close(); void remove(l); }}>Delete</MenuItem>
+                      <MenuItem danger icon={<Trash2 className="size-4" />} onClick={() => { close(); setDeleting(l); }}>Delete</MenuItem>
                     </>
                   )}
                 </Menu>
               </div>
               <div className="mt-3 flex items-center gap-2">
-                <button onClick={() => { void copy(l.url); toast('Link copied'); }} className="flex min-w-0 flex-1 items-center gap-2 rounded-[10px] bg-canvas px-3 py-2 text-left font-mono text-[12px] text-label transition hover:bg-fill" title="Copy link" data-testid="link-url">
+                <button onClick={() => { void copy(l.url); toast('Link copied'); }} className="flex min-w-0 flex-1 items-center gap-2 rounded-[10px] bg-canvas px-3 py-2 text-left font-mono text-[12px] text-label transition hover:bg-fill" title="Copy link" aria-label={`Copy link ${l.url}`} data-testid="link-url">
                   <span className="truncate">{l.url}</span>
                   <Copy className="ml-auto size-3.5 shrink-0 text-tertiary" />
                 </button>
-                <button onClick={() => setQr(l)} className="rounded-[10px] bg-canvas p-2 text-secondary transition hover:bg-fill" aria-label="QR code"><QrCode className="size-4" /></button>
+                <button onClick={() => setQr(l)} className="rounded-[10px] bg-canvas p-2 text-secondary transition hover:bg-fill" aria-label={`QR code for ${l.name}`}><QrCode className="size-4" /></button>
               </div>
             </div>
           );
         })}
       </div>
+
+      <ModeratorCard />
 
       <section className="mt-12 grid gap-10 md:grid-cols-2">
         <div>
@@ -124,10 +130,91 @@ export default function RecruitPage() {
         </div>
       </section>
 
+      <ConfirmDialog open={!!deleting} onClose={() => setDeleting(null)} onConfirm={() => (deleting ? remove(deleting) : undefined)} title="Delete this link?" confirmLabel="Delete link">
+        <b className="text-label">{deleting?.name}</b> stops working right away for anyone who has it.{' '}
+        {deleting && deleting.sessionCount > 0 ? `${deleting.sessionCount === 1 ? '1 participant' : `${deleting.sessionCount} participants`} used it; their sessions are kept.` : 'Nobody has used it yet.'}
+      </ConfirmDialog>
       <LinkModal value={editing} onClose={() => setEditing(null)} onSaved={(l) => { setLink(l); setEditing(null); }} />
       <QrModal link={qr} onClose={() => setQr(null)} />
     </div>
   );
+}
+
+/** The study's secret moderator link: whoever has it runs and sees every session of the study, without signing in. */
+function ModeratorCard() {
+  const { detail, update } = useStudy();
+  const toast = useToast();
+  const url = detail.moderatorUrl ?? null;
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<'reset' | 'off' | null>(null);
+  const create = async (reset = false) => {
+    setBusy(true);
+    try {
+      const r = await api.post<{ url: string }>(`/api/studies/${detail.study.id}/moderator-link`);
+      update((d) => ({ ...d, moderatorUrl: r.url }));
+      toast(reset ? 'Moderator link reset' : 'Moderator link created');
+    } catch (e) {
+      toast(errorMessage(e), 'error');
+    } finally {
+      setBusy(false);
+      setConfirm(null);
+    }
+  };
+  const turnOff = async () => {
+    try {
+      await api.del(`/api/studies/${detail.study.id}/moderator-link`);
+      update((d) => ({ ...d, moderatorUrl: null }));
+      toast('Moderator link turned off');
+    } catch (e) {
+      toast(errorMessage(e), 'error');
+    } finally {
+      setConfirm(null);
+    }
+  };
+  return (
+    <section className="mt-6 rounded-[18px] bg-surface px-5 py-5 ring-1 ring-black/[0.04]" data-testid="moderator-card">
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="max-w-2xl">
+          <h3 className="text-[17px] font-semibold tracking-[-0.01em]">Moderator console</h3>
+          <p className="mt-1 text-[14px] leading-relaxed text-secondary">Run sessions yourself from a phone, tablet or second laptop: the script, live status and remote control of the participant's page, for links moderated by a person.</p>
+        </div>
+        {!url && <Button variant="secondary" loading={busy} onClick={() => create()} data-testid="create-moderator-link">Create moderator link</Button>}
+      </div>
+      {url && (
+        <>
+          <div className="mt-4 max-w-2xl" data-testid="moderator-url">
+            <CopyField value={url} onCopied={() => toast('Moderator link copied')} />
+          </div>
+          <p className="mt-2 text-[13px] text-[#c93400]">Anyone with this link can run and see every session of this study.</p>
+          <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-[14px]">
+            <a href={url} target="_blank" rel="noreferrer" className="font-medium text-brand-500 hover:underline">Open</a>
+            <button type="button" className="text-secondary hover:text-label" onClick={() => setConfirm('reset')}>Reset link</button>
+            <button type="button" className="text-secondary hover:text-label" onClick={() => setConfirm('off')}>Turn off</button>
+          </div>
+        </>
+      )}
+      <ConfirmDialog open={confirm === 'reset'} onClose={() => setConfirm(null)} onConfirm={() => create(true)} title="Reset the moderator link?" confirmLabel="Reset link">
+        The old link stops working right away. Anyone moderating needs the new one.
+      </ConfirmDialog>
+      <ConfirmDialog open={confirm === 'off'} onClose={() => setConfirm(null)} onConfirm={turnOff} title="Turn off the moderator console?" confirmLabel="Turn off">
+        The link stops working right away. You can create a new one at any time.
+      </ConfirmDialog>
+    </section>
+  );
+}
+
+const MODES: { value: LinkMode; label: string; help?: string }[] = [
+  { value: 'ai', label: 'AI moderator' },
+  { value: 'moderated', label: 'A person (in the room or on a call)', help: 'No AI voice. The page records, transcribes and shows the task; you run the session from the moderator console.' },
+];
+
+/** Host of a stored redirect URL; never throws on a malformed value (it would blank the whole page). */
+function hostOf(url: string) {
+  try {
+    return new URL(url, location.href).host;
+  } catch {
+    return url;
+  }
 }
 
 function toDateInput(ms: number | null) {
@@ -150,10 +237,12 @@ function LinkForm({ existing, variants, studyId, onClose, onSaved, count }: { ex
   const [max, setMax] = useState(existing?.maxParticipants ? String(existing.maxParticipants) : '');
   const [expires, setExpires] = useState(toDateInput(existing?.expiresAt ?? null));
   const [redirect, setRedirect] = useState(existing?.redirectUrl ?? '');
+  const [mode, setMode] = useState<LinkMode>(existing?.mode ?? 'ai');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const submit = async () => {
-    if (redirect && !/^https?:\/\//i.test(redirect)) return setErr('Redirect URL must start with https://');
+    if (redirect.trim() && !/^https?:\/\//i.test(redirect.trim())) return setErr('Redirect URL must start with https://');
+    if (max && (!Number.isInteger(Number(max)) || Number(max) < 1)) return setErr('Participant limit must be a whole number, 1 or more.');
     setBusy(true);
     setErr('');
     const body = {
@@ -162,10 +251,11 @@ function LinkForm({ existing, variants, studyId, onClose, onSaved, count }: { ex
       maxParticipants: max ? Math.max(1, Number(max)) : null,
       expiresAt: expires ? new Date(`${expires}T23:59:59`).getTime() : null,
       redirectUrl: redirect.trim() || null,
+      mode,
     };
     try {
       const r = existing ? await api.patch<{ link: LinkWithUrl }>(`/api/links/${existing.id}`, body) : await api.post<{ link: LinkWithUrl }>(`/api/studies/${studyId}/links`, body);
-      onSaved({ ...existing, ...r.link, sessionCount: existing?.sessionCount ?? (r.link as LinkWithUrl).sessionCount ?? 0 } as LinkWithUrl);
+      onSaved({ ...existing, mode, ...r.link, sessionCount: existing?.sessionCount ?? (r.link as LinkWithUrl).sessionCount ?? 0 } as LinkWithUrl);
       toast(existing ? 'Link updated' : 'Link created');
     } catch (e) {
       setErr(errorMessage(e));
@@ -183,6 +273,22 @@ function LinkForm({ existing, variants, studyId, onClose, onSaved, count }: { ex
             {variants.map((v) => <option key={v.id} value={v.id}>Always variant {v.name}{v.active ? '' : ' (inactive)'}</option>)}
           </Select>
         </Field>
+        <div>
+          <span className="mb-1.5 block text-[13px] font-medium text-secondary" id="link-mode-label">Who moderates</span>
+          <div className="overflow-hidden rounded-[12px] border border-black/10" role="radiogroup" aria-labelledby="link-mode-label">
+            {MODES.map((m, i) => (
+              <button key={m.value} type="button" role="radio" aria-checked={mode === m.value} onClick={() => setMode(m.value)} className={cn('flex w-full items-start gap-3 px-3 py-2.5 text-left transition-colors hover:bg-black/[0.02]', i > 0 && 'border-t border-separator')} data-testid={`link-mode-${m.value}`}>
+                <span className={cn('mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full', mode === m.value ? 'bg-brand-500 text-white' : 'border border-black/20')}>
+                  {mode === m.value && <Check className="size-3" strokeWidth={3} />}
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-[14px] font-medium text-label">{m.label}</span>
+                  {m.help && <span className="mt-0.5 block text-[12px] leading-relaxed text-tertiary">{m.help}</span>}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Participant limit" hint="Empty for no limit."><Input type="number" min={1} value={max} onChange={(e) => setMax(e.target.value)} placeholder="No limit" /></Field>
           <Field label="Expires" hint="Empty for never."><Input type="date" value={expires} onChange={(e) => setExpires(e.target.value)} /></Field>
@@ -190,7 +296,7 @@ function LinkForm({ existing, variants, studyId, onClose, onSaved, count }: { ex
         <Field label="Redirect after completion" hint="Send participants back to your panel, e.g. a Prolific completion URL.">
           <Input value={redirect} onChange={(e) => setRedirect(e.target.value)} placeholder="https://app.prolific.com/submissions/complete?cc=XXXX" />
         </Field>
-        {err && <p className="text-[13px] text-sys-red">{err}</p>}
+        {err && <p className="text-[13px] text-[#d70015]" role="alert">{err}</p>}
         <button type="submit" hidden />
       </form>
     </Modal>

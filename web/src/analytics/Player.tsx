@@ -1,6 +1,6 @@
 // Synchronized session player: one virtual clock (session ms) drives rrweb replay, audio, pointer/gaze overlay,
 // transcript and timeline. Works without replay/audio (virtual clock only).
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Replayer } from '@rrweb/replay';
 import '@rrweb/replay/dist/style.css';
 import { Captions, Eye, MousePointer2, Pause, Play, RotateCcw, RotateCw } from 'lucide-react';
@@ -42,14 +42,19 @@ export function usePlayerClock(duration: number, initialT = 0, audio?: React.Ref
     let raf = 0;
     let last = performance.now();
     const loop = (now: number) => {
-      const dt = now - last;
+      // Frames stop while the tab is hidden; without a cap the clock would jump over everything
+      // that "played" in the background (audio, when present, re-syncs to the clock below).
+      const dt = Math.min(250, now - last);
       last = now;
       let next = tRef.current + dt * speedRef.current;
       const a = audio?.current;
       if (a && a.readyState >= 2) {
         const rel = (next - audioStart) / 1000;
         const aDur = isFinite(a.duration) ? a.duration : Infinity;
-        if (rel >= 0 && rel < aDur) {
+        // Recordings often have no duration header (Infinity until played through). Once the element
+        // has ended, play() would restart it from 0, so past the end the clock runs on its own.
+        const pastEnd = a.ended && rel >= a.currentTime - 0.25;
+        if (rel >= 0 && rel < aDur && !pastEnd) {
           if (a.paused) {
             a.currentTime = Math.max(0, rel);
             a.playbackRate = speedRef.current;
@@ -57,7 +62,7 @@ export function usePlayerClock(duration: number, initialT = 0, audio?: React.Ref
           } else if (Math.abs(a.currentTime - rel) < 1.5) {
             next = audioStart + a.currentTime * 1000; // audio is the master clock while it plays
           } else a.currentTime = rel;
-        } else if (!a.paused) a.pause();
+        } else if (!a.paused && !pastEnd) a.pause();
       }
       if (next >= duration) {
         next = duration;
@@ -110,7 +115,15 @@ export function usePlayerClock(duration: number, initialT = 0, audio?: React.Ref
     },
     [audio],
   );
-  return { t, playing, speed, duration, seek, play, pause, toggle: () => (playingRef.current ? pause() : play()), setSpeed, tRef, seekGen };
+  const toggle = useCallback(() => (playingRef.current ? pause() : play()), [pause, play]);
+  // Stop audio when the player goes away (route change mid-playback): a media element that is removed
+  // from the page keeps playing. The ref is already cleared by the time cleanup runs, so remember the element.
+  const audioEl = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    if (audio?.current) audioEl.current = audio.current;
+  });
+  useEffect(() => () => audioEl.current?.pause(), []);
+  return { t, playing, speed, duration, seek, play, pause, toggle, setSpeed, tRef, seekGen };
 }
 
 // ── Stage: rrweb replay or pointer-only fallback ────────────────────────────
@@ -222,13 +235,19 @@ export function Stage({
   // Overlay drawing (mouse when there's no replay, gaze always)
   const sortedMouse = points.mouse;
   const sortedGaze = points.gaze;
+  const clicks = useMemo(() => events.filter((e) => e.kind === 'app.click'), [events]);
+  const navigations = useMemo(() => events.filter((e) => e.kind === 'app.navigate'), [events]);
   useEffect(() => {
     const cv = canvas.current;
     if (!cv) return;
     const dpr = window.devicePixelRatio || 1;
-    cv.width = Math.round(vw * scale * dpr);
-    cv.height = Math.round(vh * scale * dpr);
-    const ctx = cv.getContext('2d')!;
+    // Assigning width/height reallocates the bitmap: only do it when the size really changed.
+    const cw = Math.round(vw * scale * dpr);
+    const ch = Math.round(vh * scale * dpr);
+    if (cv.width !== cw) cv.width = cw;
+    if (cv.height !== ch) cv.height = ch;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, vw * scale, vh * scale);
     const now = c.t;
@@ -312,8 +331,9 @@ export function Stage({
     }
     // Click ripples
     if (!hasReplay)
-      for (const e of events) {
-        if (e.kind !== 'app.click' || e.t > now || now - e.t > 700) continue;
+      for (const e of clicks) {
+        if (e.t > now) break; // sorted by time
+        if (now - e.t > 700) continue;
         const d = e.data as { x?: number; y?: number; vw?: number; vh?: number };
         if (d.x == null || d.y == null) continue;
         const x = (d.x / (d.vw || vw)) * vw * scale;
@@ -325,22 +345,22 @@ export function Stage({
         ctx.arc(x, y, 6 + f * 18, 0, Math.PI * 2);
         ctx.stroke();
       }
-  }, [c.t, scale, vw, vh, showGaze, showMouse, sortedGaze, sortedMouse, hasReplay, events]);
+  }, [c.t, scale, vw, vh, showGaze, showMouse, sortedGaze, sortedMouse, hasReplay, clicks]);
 
   // Current path (for fallback URL bar)
   const currentPath = useMemo(() => {
     let p = '';
-    for (const e of events) {
+    for (const e of navigations) {
       if (e.t > c.t) break;
-      if (e.kind === 'app.navigate') p = String((e.data as { path?: string }).path ?? '');
+      p = String((e.data as { path?: string }).path ?? '');
     }
     return p;
-  }, [events, c.t]);
+  }, [navigations, c.t]);
   // Sub-second gaps (probe boots right after the session starts) are not worth a "starts at 0:00" overlay.
   const beforeReplay = hasReplay && offset >= 1000 && c.t < offset;
 
   return (
-    <div ref={outer} className="relative h-full w-full overflow-hidden">
+    <div ref={outer} className="relative h-full w-full overflow-hidden" role="img" aria-label={hasReplay ? 'Screen recording of the session' : 'No screen recording. Pointer, gaze and clicks are drawn from captured events.'}>
       <div
         className="absolute overflow-hidden rounded-[6px] bg-white shadow-[0_0_0_0.5px_rgba(255,255,255,.12)]"
         style={{ left, top, width: vw * scale, height: vh * scale, background: hasReplay ? '#fff' : '#1c1c1e' }}
@@ -379,16 +399,64 @@ export function Stage({
 
 // ── Timeline ────────────────────────────────────────────────────────────────
 
-const MARKERS: Record<string, { color: string; label: string }> = {
+// Circles = what happened in the app; squares = what the moderator did. Shape carries the group so
+// no two legend entries rely on hue alone (assistance used to share its orange with rage clicks).
+// Diamonds = hits of the researcher's hidden observation checklist.
+const MARKERS: Record<string, { color: string; label: string; square?: boolean; diamond?: boolean }> = {
+  'observation.checklist': { color: '#63e6e2', label: 'Observed', diamond: true },
   'app.error': { color: '#ff3b30', label: 'Error' },
-  'app.network_error': { color: '#ff3b30', label: 'Network error' },
-  'app.crash': { color: '#ff3b30', label: 'App crash' },
+  'app.network_error': { color: '#ff3b30', label: 'Error' },
+  'app.crash': { color: '#ff3b30', label: 'Error' },
   'app.rage_click': { color: '#ff9f0a', label: 'Rage click' },
   'app.dead_click': { color: '#ffcc00', label: 'Dead click' },
-  'moderator.probe': { color: '#5ac8fa', label: 'Probe' },
-  'moderator.nudge': { color: '#a2a2f0', label: 'Nudge' },
-  'task.assist': { color: '#ff9f0a', label: 'Assistance' },
+  'moderator.probe': { color: '#5ac8fa', label: 'Probe', square: true },
+  'moderator.nudge': { color: '#a2a2f0', label: 'Nudge', square: true },
+  'task.assist': { color: '#ff6482', label: 'Assistance', square: true },
 };
+const MARKER_TITLE: Record<string, string> = { 'app.network_error': 'Network error', 'app.crash': 'App crash' };
+/** Which marker an event gets ('' = none). `observation` events are many things; only checklist hits are marked. */
+const markerKey = (e: SessionEvent) => (e.kind === 'observation' ? ((e.data as { kind?: unknown }).kind === 'checklist' ? 'observation.checklist' : '') : e.kind);
+const markerShape = (m: { square?: boolean; diamond?: boolean }, small = false) => (m.diamond ? 'rotate-45 rounded-[1px]' : m.square ? (small ? 'rounded-[1px]' : 'rounded-[1.5px]') : 'rounded-full');
+
+interface Segment {
+  stepId: string;
+  start: number;
+  end: number;
+  outcome?: string;
+}
+
+/** Everything on the track that does not move with the playhead (re-rendered only when the data changes). */
+const TimelineMarks = memo(function TimelineMarks({ markers, notes, segments, stepTicks, D }: { markers: SessionEvent[]; notes: Note[]; segments: Segment[]; stepTicks: SessionEvent[]; D: number }) {
+  const x = (t: number) => `${(Math.max(0, Math.min(D, t)) / D) * 100}%`;
+  return (
+    <>
+      {markers.map((m, i) => {
+        const meta = MARKERS[markerKey(m)];
+        const what = meta.diamond ? `Observed: ${String((m.data as { label?: unknown }).label ?? '')}${(m.data as { afterAssist?: unknown }).afterAssist === true ? ' (after a hint)' : ''}` : (MARKER_TITLE[m.kind] ?? meta.label);
+        return (
+          // (A rotated element keeps its own centre, so the translate still centres the diamond on its time.)
+          <span key={i} className="absolute top-0 size-[7px] -translate-x-1/2" style={{ left: x(m.t) }} title={`${what} · ${clock(m.t)}`}>
+            <span className={cn('block size-full', markerShape(meta))} style={{ background: meta.color }} />
+          </span>
+        );
+      })}
+      {notes.map((n) => (
+        <span key={n.id} className="absolute top-[-1px] h-[9px] w-[3px] -translate-x-1/2 rounded-full bg-white" style={{ left: x(n.t) }} title={`Note · ${n.text}`} />
+      ))}
+      <div className="absolute inset-x-0 top-[16px] h-[6px] rounded-full bg-white/[0.12]" />
+      {segments.map((s) => (
+        <div
+          key={s.stepId + s.start}
+          className="absolute top-[16px] h-[6px] rounded-full"
+          style={{ left: x(s.start), width: `calc(${x(s.end)} - ${x(s.start)})`, background: s.outcome ? OUTCOME_META[s.outcome as keyof typeof OUTCOME_META]?.color ?? '#8e8e93' : '#8e8e93', opacity: 0.55 }}
+        />
+      ))}
+      {stepTicks.map((e, i) => (
+        <span key={i} className="absolute top-[13px] h-[12px] w-px bg-white/30" style={{ left: x(e.t) }} />
+      ))}
+    </>
+  );
+});
 
 export function Timeline({ clock: c, events, steps, results, notes }: { clock: PlayerClock; events: SessionEvent[]; steps: Step[]; results: TaskResult[]; notes: Note[] }) {
   const track = useRef<HTMLDivElement>(null);
@@ -399,7 +467,7 @@ export function Timeline({ clock: c, events, steps, results, notes }: { clock: P
 
   // Task segments from task.start → task.end
   const segments = useMemo(() => {
-    const out: { stepId: string; start: number; end: number; outcome?: string }[] = [];
+    const out: Segment[] = [];
     const open = new Map<string, number>();
     for (const e of events) {
       if (e.kind === 'task.start' && e.stepId) open.set(e.stepId, e.t);
@@ -414,11 +482,11 @@ export function Timeline({ clock: c, events, steps, results, notes }: { clock: P
     return out;
   }, [events, results, D]);
   const stepTicks = useMemo(() => events.filter((e) => e.kind === 'step.enter' && e.stepId), [events]);
-  const markers = useMemo(() => events.filter((e) => MARKERS[e.kind]), [events]);
+  const markers = useMemo(() => events.filter((e) => MARKERS[markerKey(e)]), [events]);
 
   const timeAt = (clientX: number) => {
     const r = track.current!.getBoundingClientRect();
-    return ((clientX - r.left) / r.width) * D;
+    return r.width ? Math.max(0, Math.min(D, ((clientX - r.left) / r.width) * D)) : 0;
   };
   const labelAt = (t: number) => {
     const seg = segments.find((s) => t >= s.start && t <= s.end);
@@ -428,14 +496,14 @@ export function Timeline({ clock: c, events, steps, results, notes }: { clock: P
     return last?.stepId ? titles.get(last.stepId)?.title : undefined;
   };
   const onDown = (e: React.PointerEvent) => {
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    e.currentTarget.setPointerCapture(e.pointerId);
     c.seek(timeAt(e.clientX));
   };
   return (
     <div className="select-none">
       <div
         ref={track}
-        className="group relative h-10 cursor-pointer touch-none"
+        className="group relative h-10 cursor-pointer touch-none outline-none"
         onPointerDown={onDown}
         onPointerMove={(e) => {
           const t = timeAt(e.clientX);
@@ -448,40 +516,23 @@ export function Timeline({ clock: c, events, steps, results, notes }: { clock: P
         aria-label="Session timeline"
         aria-valuemin={0}
         aria-valuemax={D}
-        aria-valuenow={c.t}
+        aria-valuenow={Math.round(c.t)}
+        aria-valuetext={[`${clock(c.t)} of ${clock(D)}`, labelAt(c.t)].filter(Boolean).join(', ')}
         tabIndex={0}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowRight') c.seek(c.t + 5000);
-          if (e.key === 'ArrowLeft') c.seek(c.t - 5000);
+          // Standard slider keys. Seeks start from the live clock, not the (throttled) rendered time.
+          const now = c.tRef.current ?? c.t;
+          const to: Record<string, number> = { ArrowRight: now + 5000, ArrowUp: now + 5000, ArrowLeft: now - 5000, ArrowDown: now - 5000, PageUp: now + 30_000, PageDown: now - 30_000, Home: 0, End: D };
+          if (e.key in to && !e.metaKey && !e.ctrlKey && !e.altKey) {
+            e.preventDefault();
+            c.seek(to[e.key]);
+          }
         }}
       >
-        {/* markers row */}
-        {markers.map((m, i) => (
-          <span
-            key={i}
-            className="absolute top-0 size-[7px] -translate-x-1/2 rounded-full"
-            style={{ left: x(m.t), background: MARKERS[m.kind].color }}
-            title={`${MARKERS[m.kind].label} · ${clock(m.t)}`}
-          />
-        ))}
-        {notes.map((n) => (
-          <span key={n.id} className="absolute top-[-1px] h-[9px] w-[3px] -translate-x-1/2 rounded-full bg-white" style={{ left: x(n.t) }} title={`Note · ${n.text}`} />
-        ))}
-        {/* base track */}
-        <div className="absolute inset-x-0 top-[16px] h-[6px] rounded-full bg-white/[0.12]" />
-        {segments.map((s) => (
-          <div
-            key={s.stepId + s.start}
-            className="absolute top-[16px] h-[6px] rounded-full"
-            style={{ left: x(s.start), width: `calc(${x(s.end)} - ${x(s.start)})`, background: s.outcome ? OUTCOME_META[s.outcome as keyof typeof OUTCOME_META]?.color ?? '#8e8e93' : '#8e8e93', opacity: 0.55 }}
-          />
-        ))}
+        <TimelineMarks markers={markers} notes={notes} segments={segments} stepTicks={stepTicks} D={D} />
         <div className="absolute left-0 top-[16px] h-[6px] rounded-l-full bg-white/80 mix-blend-overlay" style={{ width: x(c.t) }} />
-        {stepTicks.map((e, i) => (
-          <span key={i} className="absolute top-[13px] h-[12px] w-px bg-white/30" style={{ left: x(e.t) }} />
-        ))}
         {/* playhead */}
-        <div className="absolute top-[11px] size-4 -translate-x-1/2 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,.5)] transition-transform group-hover:scale-110" style={{ left: x(c.t) }} />
+        <div className="absolute top-[11px] size-4 -translate-x-1/2 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,.5)] transition-transform group-hover:scale-110 group-focus-visible:ring-4 group-focus-visible:ring-white/30 motion-reduce:transition-none" style={{ left: x(c.t) }} />
         {hover && (
           <div className="pointer-events-none absolute bottom-full mb-1 -translate-x-1/2 whitespace-nowrap rounded-[8px] bg-black/80 px-2 py-1 text-[11px] text-white tabular-nums backdrop-blur" style={{ left: hover.x }}>
             {clock(hover.t)}
@@ -490,11 +541,11 @@ export function Timeline({ clock: c, events, steps, results, notes }: { clock: P
         )}
       </div>
       <div className="mt-0.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-white/45">
-        {[...new Set(markers.map((m) => MARKERS[m.kind].label))].map((l) => {
-          const color = Object.values(MARKERS).find((m) => m.label === l)!.color;
+        {[...new Set(markers.map((m) => MARKERS[markerKey(m)].label))].map((l) => {
+          const meta = Object.values(MARKERS).find((m) => m.label === l)!;
           return (
             <span key={l} className="inline-flex items-center gap-1.5">
-              <i className="size-1.5 rounded-full" style={{ background: color }} />
+              <i className={cn('size-1.5', markerShape(meta, true))} style={{ background: meta.color }} />
               {l}
             </span>
           );
@@ -539,13 +590,13 @@ export function Controls({
   const chip = (on: boolean) => cn('inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-colors', on ? 'bg-white/[0.16] text-white' : 'text-white/45 hover:text-white/75');
   return (
     <div className="flex items-center gap-1">
-      <button className={btn} onClick={() => c.seek(c.t - 10_000)} aria-label="Back 10 seconds">
+      <button className={btn} onClick={() => c.seek((c.tRef.current ?? c.t) - 10_000)} aria-label="Back 10 seconds">
         <RotateCcw className="size-[18px]" strokeWidth={1.75} />
       </button>
       <button className="inline-flex size-10 items-center justify-center rounded-full bg-white text-black transition-transform active:scale-95" onClick={c.toggle} aria-label={c.playing ? 'Pause' : 'Play'}>
         {c.playing ? <Pause className="size-[18px]" fill="currentColor" strokeWidth={0} /> : <Play className="ml-0.5 size-[18px]" fill="currentColor" strokeWidth={0} />}
       </button>
-      <button className={btn} onClick={() => c.seek(c.t + 10_000)} aria-label="Forward 10 seconds">
+      <button className={btn} onClick={() => c.seek((c.tRef.current ?? c.t) + 10_000)} aria-label="Forward 10 seconds">
         <RotateCw className="size-[18px]" strokeWidth={1.75} />
       </button>
       <span className="ml-2 whitespace-nowrap text-[13px] font-medium text-white tabular-nums">
@@ -566,9 +617,9 @@ export function Controls({
             <Eye className="size-3.5" strokeWidth={1.75} /> Gaze
           </button>
         )}
-        <div className="ml-2 inline-flex rounded-full bg-white/[0.08] p-0.5">
+        <div className="ml-2 inline-flex rounded-full bg-white/[0.08] p-0.5" role="group" aria-label="Playback speed">
           {[1, 2, 4].map((s) => (
-            <button key={s} onClick={() => c.setSpeed(s)} className={cn('rounded-full px-2 py-0.5 text-[12px] font-medium tabular-nums transition-colors', c.speed === s ? 'bg-white/90 text-black' : 'text-white/60 hover:text-white')}>
+            <button key={s} onClick={() => c.setSpeed(s)} aria-pressed={c.speed === s} aria-label={`${s}× speed`} className={cn('rounded-full px-2 py-0.5 text-[12px] font-medium tabular-nums transition-colors', c.speed === s ? 'bg-white/90 text-black' : 'text-white/60 hover:text-white')}>
               {s}×
             </button>
           ))}

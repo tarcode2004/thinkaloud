@@ -1,5 +1,8 @@
 // Optional eye-tracking calibration: 9-point click calibration + 5-point validation (mean error px).
+// A result that is too inaccurate to be useful is never accepted silently: the participant is told,
+// can try again (twice), or continues without eye tracking — then no gaze is captured at all.
 import { useEffect, useRef, useState } from 'react';
+import { calibrationVerdict } from '@thinkaloud/shared';
 import { Button } from '../ui/index.tsx';
 import { EyeTracker } from './eyetracking.ts';
 
@@ -18,9 +21,19 @@ export interface CalibrationResult {
   points: number;
 }
 
+/** Why eye tracking is not used although the participant agreed to it. */
+export interface CalibrationSkip {
+  reason: 'poor_calibration' | 'skipped' | 'unavailable';
+  errorPx?: number;
+  attempts?: number;
+}
+
 type Phase = 'loading' | 'position' | 'calibrate' | 'validate' | 'result' | 'nodata' | 'failed';
 
-export function Calibration({ onDone, onSkip }: { onDone: (eye: EyeTracker, r: CalibrationResult) => void; onSkip: () => void }) {
+/** Tests can stand in for the webcam tracker (`window.__taEyeTracker = () => fake`). */
+const newTracker = (): EyeTracker => (window as unknown as { __taEyeTracker?: () => EyeTracker }).__taEyeTracker?.() ?? new EyeTracker();
+
+export function Calibration({ onDone, onSkip }: { onDone: (eye: EyeTracker, r: CalibrationResult) => void; onSkip: (why: CalibrationSkip) => void }) {
   const eye = useRef<EyeTracker | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [err, setErr] = useState<string | null>(null);
@@ -28,9 +41,12 @@ export function Calibration({ onDone, onSkip }: { onDone: (eye: EyeTracker, r: C
   const [clicks, setClicks] = useState(0);
   const [vpt, setVpt] = useState(-1);
   const [errorPx, setErrorPx] = useState<number | null>(null);
+  /** Calibrations run so far, and how often "Try again" was used after a poor one. */
+  const [attempts, setAttempts] = useState(0);
+  const [retries, setRetries] = useState(0);
 
   useEffect(() => {
-    const e = new EyeTracker();
+    const e = newTracker();
     eye.current = e;
     let cancelled = false;
     e.start()
@@ -60,9 +76,9 @@ export function Calibration({ onDone, onSkip }: { onDone: (eye: EyeTracker, r: C
     return () => window.removeEventListener('resize', place);
   }, [phase]);
 
-  const skip = () => {
+  const skip = (why: CalibrationSkip = { reason: 'skipped' }) => {
     eye.current?.stop();
-    onSkip();
+    onSkip(why);
   };
 
   const startCal = () => {
@@ -108,10 +124,20 @@ export function Calibration({ onDone, onSkip }: { onDone: (eye: EyeTracker, r: C
     }
     const mean = errs.reduce((a, b) => a + b, 0) / errs.length;
     setErrorPx(Math.round(mean));
+    setAttempts((n) => n + 1);
     setPhase('result');
   };
 
-  const quality = errorPx == null ? '' : errorPx < 150 ? 'Good' : errorPx < 260 ? 'Fair' : 'Low';
+  // Good enough to record? (150 px, or 10 % of the viewport diagonal on large screens — shared/pacing.ts)
+  // (`window.__taCalibrationMaxErrorPx`: tests with a synthetic face can widen the limit.)
+  const limit = (window as unknown as { __taCalibrationMaxErrorPx?: number }).__taCalibrationMaxErrorPx;
+  const computed = errorPx == null ? null : calibrationVerdict(errorPx, window.innerWidth, window.innerHeight, retries);
+  const verdict = computed && typeof limit === 'number' && errorPx != null && errorPx <= limit ? { ...computed, ok: true, canRetry: false } : computed;
+  const quality = errorPx == null ? '' : errorPx < 150 ? 'Good' : 'Fair';
+  const tryAgain = () => {
+    setRetries((n) => n + 1);
+    setPhase('position');
+  };
 
   if (phase === 'calibrate' || phase === 'validate') {
     const [fx, fy] = phase === 'calibrate' ? CAL_POINTS[pt] : VAL_POINTS[Math.max(0, vpt)];
@@ -138,7 +164,7 @@ export function Calibration({ onDone, onSkip }: { onDone: (eye: EyeTracker, r: C
         >
           <span className="absolute inset-[14px] rounded-full bg-white" />
         </button>
-        <button onClick={skip} className="absolute bottom-6 right-6 rounded-full bg-fill px-5 py-2.5 text-[15px] font-medium text-label hover:bg-black/10">
+        <button onClick={() => skip()} className="absolute bottom-6 right-6 rounded-full bg-fill px-5 py-2.5 text-[15px] font-medium text-label hover:bg-black/10">
           Skip eye tracking
         </button>
       </div>
@@ -157,15 +183,15 @@ export function Calibration({ onDone, onSkip }: { onDone: (eye: EyeTracker, r: C
             <Button size="lg" onClick={startCal}>
               Start calibration
             </Button>
-            <Button size="lg" variant="secondary" onClick={skip}>
+            <Button size="lg" variant="secondary" onClick={() => skip()}>
               Skip
             </Button>
           </div>
         </>
       )}
-      {phase === 'result' && (
+      {phase === 'result' && verdict?.ok && (
         <>
-          <p className="mt-3 text-[17px] leading-relaxed text-secondary">
+          <p className="mt-3 text-[17px] leading-relaxed text-secondary" data-testid="calibration-result" data-quality="ok">
             Accuracy: <span className="font-semibold text-label">{quality}</span> <span className="tabular-nums text-tertiary">(about {errorPx}px)</span>
           </p>
           <div className="mt-8 flex gap-3">
@@ -178,6 +204,26 @@ export function Calibration({ onDone, onSkip }: { onDone: (eye: EyeTracker, r: C
           </div>
         </>
       )}
+      {phase === 'result' && verdict && !verdict.ok && (
+        <>
+          <p className="mt-3 text-[17px] leading-relaxed text-secondary" data-testid="calibration-result" data-quality="poor" role="status">
+            <span className="font-semibold text-label">That wasn’t accurate enough to use.</span> The tracking was off by about <span className="tabular-nums">{errorPx}px</span>.{' '}
+            {verdict.canRetry
+              ? 'Sit centered, about an arm’s length from the screen, in good light, and keep your head still — then try again. Or continue without eye tracking; everything else works the same.'
+              : 'That’s fine — the session continues without eye tracking, and everything else works the same.'}
+          </p>
+          <div className="mt-8 flex flex-wrap gap-3">
+            {verdict.canRetry && (
+              <Button size="lg" onClick={tryAgain} data-testid="calibration-retry">
+                Try again
+              </Button>
+            )}
+            <Button size="lg" variant={verdict.canRetry ? 'secondary' : 'primary'} onClick={() => skip({ reason: 'poor_calibration', errorPx: errorPx ?? undefined, attempts })} data-testid="calibration-without">
+              Continue without eye tracking
+            </Button>
+          </div>
+        </>
+      )}
       {phase === 'nodata' && (
         <>
           <p className="mt-3 text-[17px] leading-relaxed text-secondary">We couldn’t follow your eyes this time. Check that your face is well lit and centered, then try again — or continue without eye tracking.</p>
@@ -185,7 +231,7 @@ export function Calibration({ onDone, onSkip }: { onDone: (eye: EyeTracker, r: C
             <Button size="lg" onClick={() => setPhase('position')}>
               Try again
             </Button>
-            <Button size="lg" variant="secondary" onClick={skip}>
+            <Button size="lg" variant="secondary" onClick={() => skip({ reason: 'unavailable', attempts })}>
               Continue without
             </Button>
           </div>
@@ -194,13 +240,13 @@ export function Calibration({ onDone, onSkip }: { onDone: (eye: EyeTracker, r: C
       {phase === 'failed' && (
         <>
           <p className="mt-3 text-[17px] leading-relaxed text-secondary">Eye tracking isn’t available on this device. That’s fine — you can continue without it.</p>
-          <Button size="lg" className="mt-8" onClick={onSkip}>
+          <Button size="lg" className="mt-8" onClick={() => onSkip({ reason: 'unavailable' })}>
             Continue without eye tracking
           </Button>
         </>
       )}
       {phase === 'loading' && (
-        <Button size="lg" variant="secondary" className="mt-8" onClick={skip}>
+        <Button size="lg" variant="secondary" className="mt-8" onClick={() => skip()}>
           Skip
         </Button>
       )}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ChevronRight, Plus, Search } from 'lucide-react';
 import type { StudyStatus } from '@thinkaloud/shared';
@@ -7,14 +7,19 @@ import { Button, cn, Field, Input, Modal, Spinner, Textarea } from '../ui/index.
 import { useToast } from '../ui/toast.tsx';
 import { Callout, Segmented, StatusBadge } from './components/index.tsx';
 import { useAuth } from './auth.tsx';
-import { errorMessage, rApi, type StudySummary } from './lib.ts';
+import { errorMessage, isSignedOut, rApi, type StudySummary } from './lib.ts';
 import { notifyStudiesChanged } from './AppShell.tsx';
 
 type Filter = 'all' | StudyStatus;
 
 export default function StudiesPage() {
-  const { user } = useAuth();
+  const { user, expire } = useAuth();
   const { data, loading, error, reload } = useAsync(() => rApi.studies(), []);
+  // Session expired while the tab was open: go to sign-in, then come back here.
+  const signedOut = isSignedOut(error);
+  useEffect(() => {
+    if (signedOut) expire();
+  }, [signedOut, expire]);
   const [params, setParams] = useSearchParams();
   const [creating, setCreating] = useState(params.get('new') === '1');
   const [q, setQ] = useState('');
@@ -62,7 +67,7 @@ export default function StudiesPage() {
           />
           <div className="relative w-full sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-tertiary" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" className="h-8 rounded-full border-transparent bg-black/[0.05] pl-9 focus:bg-white" />
+            <Input type="search" aria-label="Search studies" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" className="h-8 rounded-full border-transparent bg-black/[0.05] pl-9 focus:bg-white" />
           </div>
         </div>
       )}
@@ -71,11 +76,14 @@ export default function StudiesPage() {
         {loading && !data ? (
           <div className="flex justify-center py-20"><Spinner /></div>
         ) : error ? (
-          <Callout tone="error" title="Could not load studies">{errorMessage(error)} <button className="text-brand-500" onClick={() => reload()}>Try again</button></Callout>
+          <Callout tone="error" title="Couldn’t load studies">{errorMessage(error)} <button className="font-medium text-brand-500 hover:underline" onClick={() => reload()}>Try again</button></Callout>
         ) : studies.length === 0 ? (
           <FirstRun onCreate={() => setCreating(true)} />
         ) : shown.length === 0 ? (
-          <div className="rounded-[18px] bg-surface py-12 text-center text-[15px] text-secondary ring-1 ring-black/[0.04]">No studies match.</div>
+          <div className="rounded-[18px] bg-surface py-12 text-center text-[15px] text-secondary ring-1 ring-black/[0.04]" role="status">
+            No studies match.{' '}
+            <button className="text-brand-500 hover:underline" onClick={() => { setQ(''); setFilter('all'); }}>Clear filters</button>
+          </div>
         ) : (
           <div className="overflow-hidden rounded-[18px] bg-surface ring-1 ring-black/[0.04]">
             <div className="hidden grid-cols-[minmax(0,1fr)_100px_140px_80px_110px] gap-4 border-b border-separator px-5 py-2.5 text-[12px] font-medium text-secondary md:grid">
@@ -191,7 +199,7 @@ export function CreateStudyModal({ open, onClose }: { open: boolean; onClose: ()
     >
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <Field label="Study name">
-          <Input autoFocus name="study-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Checkout redesign — round 1" />
+          <Input autoFocus name="study-name" maxLength={200} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Checkout redesign — round 1" />
         </Field>
         <Field label="Description" hint="Optional. Only visible to your team.">
           <Textarea name="study-description" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What are you trying to learn?" />
@@ -206,6 +214,7 @@ export function CreateStudyModal({ open, onClose }: { open: boolean; onClose: ()
               <button
                 type="button"
                 key={v}
+                aria-pressed={template === v}
                 onClick={() => setTemplate(v)}
                 className={cn('rounded-[14px] p-4 text-left ring-1 transition-shadow duration-200', template === v ? 'ring-2 ring-brand-500' : 'ring-black/10 hover:ring-black/20')}
               >
@@ -218,7 +227,7 @@ export function CreateStudyModal({ open, onClose }: { open: boolean; onClose: ()
             ))}
           </div>
         </div>
-        {err && <p className="text-[13px] text-sys-red">{err}</p>}
+        {err && <p className="text-[13px] text-[#d70015]" role="alert">{err}</p>}
         <button type="submit" hidden />
       </form>
     </Modal>

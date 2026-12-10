@@ -20,6 +20,7 @@ export default function Overview() {
     <>
       <Switch checked={includePreview} onChange={setIncludePreview} label="Include previews" />
       <Segmented
+        label="Confidence level"
         options={[
           { value: 0.9, label: '90%' },
           { value: 0.95, label: '95%' },
@@ -62,6 +63,7 @@ export default function Overview() {
           )}
           {a.comparisons.length > 0 && <Comparisons a={a} />}
           <TaskTable a={a} />
+          <ObservedTable a={a} />
           <Charts a={a} />
           <Methods a={a} />
         </div>
@@ -72,12 +74,12 @@ export default function Overview() {
 
 // ── KPI tiles ───────────────────────────────────────────────────────────────
 
-function Tile({ label, color, value, unit, sub, children }: { label: string; color: string; value: ReactNode; unit?: string; sub?: ReactNode; children?: ReactNode }) {
+// Tile labels are neutral: colour on this page identifies variants (the dots under each number), and
+// tinted labels reused those same hues for something else.
+function Tile({ label, value, unit, sub, children }: { label: string; value: ReactNode; unit?: string; sub?: ReactNode; children?: ReactNode }) {
   return (
     <Panel className="flex min-h-[148px] flex-col p-5">
-      <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color }}>
-        {label}
-      </div>
+      <div className="flex items-center gap-1.5 text-[13px] font-semibold text-secondary">{label}</div>
       <div className="mt-auto pt-4">
         <div className="flex items-baseline gap-1">
           <span className="text-[34px] font-semibold leading-none tracking-[-0.025em] text-label tabular-nums">{value}</span>
@@ -106,9 +108,9 @@ function PerVariant({ vs, render }: { vs: VariantMetricsX[]; render: (v: Variant
 
 /** Horizontal 0–100 scale with CI band and a benchmark tick. */
 function Gauge({ est, low, high, benchmark, max = 100, color }: { est: number; low: number; high: number; benchmark?: number; max?: number; color: string }) {
-  const x = (v: number) => `${(v / max) * 100}%`;
+  const x = (v: number) => `${Math.max(0, Math.min(1, v / max)) * 100}%`;
   return (
-    <div className="relative h-4">
+    <div className="relative h-4" role="img" aria-label={`Estimate ${est.toFixed(1)}, confidence interval ${low.toFixed(1)} to ${high.toFixed(1)}${benchmark != null ? `, benchmark ${benchmark}` : ''}`}>
       <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-fill" />
       <div className="absolute top-1/2 h-1 -translate-y-1/2 rounded-full opacity-35" style={{ left: x(low), width: `calc(${x(high)} - ${x(low)})`, background: color }} />
       <div className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-white" style={{ left: x(est), background: color }} />
@@ -129,6 +131,7 @@ function Kpis({ a }: { a: StudyAnalyticsX }) {
     const prom = vs.reduce((s, v) => s + (v.nps?.promoters ?? 0), 0);
     const det = vs.reduce((s, v) => s + (v.nps?.detractors ?? 0), 0);
     const umux = vs.filter((v) => v.umuxLite);
+    const umuxN = umux.reduce((s, v) => s + (v.instrumentN.UMUX_LITE ?? 0), 0);
     return {
       sus,
       susMean: sus.length ? sus.reduce((s, v) => s + v, 0) / sus.length : null,
@@ -136,7 +139,8 @@ function Kpis({ a }: { a: StudyAnalyticsX }) {
       completed,
       median: durs.length ? (durs.length % 2 ? durs[(durs.length - 1) / 2] : (durs[durs.length / 2 - 1] + durs[durs.length / 2]) / 2) : null,
       nps: npsN ? { score: Math.round(((prom - det) / npsN) * 100), prom, det, pas: npsN - prom - det, n: npsN } : null,
-      umux: umux.length ? umux.reduce((s, v) => s + v.umuxLite!.estimate * (v.instrumentN.UMUX_LITE ?? 0), 0) / umux.reduce((s, v) => s + (v.instrumentN.UMUX_LITE ?? 0), 0) : null,
+      umux: umuxN ? umux.reduce((s, v) => s + v.umuxLite!.estimate * (v.instrumentN.UMUX_LITE ?? 0), 0) / umuxN : null,
+      umuxN,
     };
   }, [vs]);
   const single = vs.length === 1 ? vs[0] : null;
@@ -144,46 +148,49 @@ function Kpis({ a }: { a: StudyAnalyticsX }) {
   const grade = pooled.susMean != null ? susGrade(pooled.susMean) : null;
   return (
     <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
-      <Tile label="Sessions" color="#0071e3" value={a.totals.sessions} sub={`${a.totals.completed} completed · ${a.totals.abandoned} abandoned${a.totals.inProgress ? ` · ${a.totals.inProgress} live` : ''}`}>
+      <Tile label="Sessions" value={a.totals.sessions} sub={`${a.totals.completed} completed · ${a.totals.abandoned} abandoned${a.totals.inProgress ? ` · ${a.totals.inProgress} live` : ''}`}>
         <PerVariant vs={vs} render={(v) => v.sessions} />
       </Tile>
       <Tile
         label="Completion"
-        color="#34c759"
         value={pooled.finished ? Math.round((pooled.completed / pooled.finished) * 100) : '—'}
-        unit="%"
-        sub={`${pooled.completed} of ${pooled.finished} finished sessions`}
+        unit={pooled.finished ? '%' : undefined}
+        sub={pooled.finished ? `${pooled.completed} of ${pooled.finished} finished sessions` : 'No finished sessions yet'}
       >
         <PerVariant vs={vs} render={(v) => pct(v.completionRate)} />
       </Tile>
-      <Tile label="Median duration" color="#30b0c7" value={secs(pooled.median)} sub="Completed sessions">
+      <Tile label="Median duration" value={secs(pooled.median)} sub="Completed sessions">
         <PerVariant vs={vs} render={(v) => secs(v.medianSessionMs)} />
       </Tile>
       <Tile
         label="SUS"
-        color="#5856d6"
         value={pooled.susMean != null ? pooled.susMean.toFixed(1) : '—'}
-        sub={grade ? `${grade.adjective} · grade ${grade.grade} · ${grade.percentile} percentile` : 'Not collected'}
+        sub={
+          grade
+            ? // One or two questionnaires don't support a grade: show the number, hold the label.
+              pooled.sus.length < 3
+              ? `n = ${pooled.sus.length} · too few responses to grade`
+              : `n = ${pooled.sus.length} · ${grade.adjective} · grade ${grade.grade} · ${grade.percentile} percentile`
+            : 'Not collected'
+        }
       >
         {susCI && <Gauge est={susCI.estimate} low={susCI.low} high={susCI.high} benchmark={68} color="#5856d6" />}
         <PerVariant vs={vs} render={(v) => (v.sus ? `${v.sus.estimate.toFixed(1)}` : '—')} />
       </Tile>
       <Tile
         label="UMUX-Lite"
-        color="#ff2d55"
         value={pooled.umux != null ? pooled.umux.toFixed(1) : '—'}
-        sub={pooled.umux != null ? `≈ SUS ${(0.65 * pooled.umux + 22.9).toFixed(1)}` : 'Not collected in this study'}
+        sub={pooled.umux != null ? `n = ${pooled.umuxN} · ≈ SUS ${(0.65 * pooled.umux + 22.9).toFixed(1)}` : 'Not collected in this study'}
       >
         <PerVariant vs={vs.filter((v) => v.umuxLite)} render={(v) => v.umuxLite!.estimate.toFixed(1)} />
       </Tile>
       <Tile
         label="NPS"
-        color="#ff9f0a"
         value={pooled.nps ? `${pooled.nps.score > 0 ? '+' : pooled.nps.score < 0 ? '−' : ''}${Math.abs(pooled.nps.score)}` : '—'}
-        sub={pooled.nps ? `${pooled.nps.prom} promoters · ${pooled.nps.det} detractors` : 'Not collected in this study'}
+        sub={pooled.nps ? `n = ${pooled.nps.n} · ${pooled.nps.prom} ${pooled.nps.prom === 1 ? 'promoter' : 'promoters'} · ${pooled.nps.det} ${pooled.nps.det === 1 ? 'detractor' : 'detractors'}` : 'Not collected in this study'}
       >
         {pooled.nps && (
-          <div className="flex h-1.5 gap-[2px] overflow-hidden rounded-full">
+          <div className="flex h-1.5 gap-[2px] overflow-hidden rounded-full" role="img" aria-label={`${pooled.nps.det} detractors, ${pooled.nps.pas} passives, ${pooled.nps.prom} promoters`} title={`${pooled.nps.det} detractors · ${pooled.nps.pas} passives · ${pooled.nps.prom} promoters`}>
             <div style={{ flex: pooled.nps.det, background: '#ff3b30' }} />
             <div style={{ flex: pooled.nps.pas, background: '#c7c7cc' }} />
             <div style={{ flex: pooled.nps.prom, background: '#34c759' }} />
@@ -218,6 +225,11 @@ function fmtEffect(c: ComparisonX) {
 function Forest({ c, color }: { c: ComparisonX; color: string }) {
   const W = 180;
   if (!c.ci || c.effect == null) return <div className="h-5 text-[12px] text-tertiary">—</div>;
+  // Ratios live on a log axis: zero or negative bounds have no position there.
+  if (c.kind === 'time' && !(c.ci[0] > 0 && c.ci[1] > 0 && c.effect > 0)) return <div className="h-5 text-[12px] text-tertiary">—</div>;
+  if (![c.ci[0], c.ci[1], c.effect].every(Number.isFinite)) return <div className="h-5 text-[12px] text-tertiary">—</div>;
+  const ciLabel = c.kind === 'proportion' ? `${Math.round(c.ci[0] * 100)} to ${Math.round(c.ci[1] * 100)} points` : c.kind === 'time' ? `ratio ${c.ci[0].toFixed(2)} to ${c.ci[1].toFixed(2)}` : `${c.ci[0].toFixed(1)} to ${c.ci[1].toFixed(1)}`;
+  const bShort = c.bName.split(/\s[—-]\s/)[0];
   let lo: number, hi: number, est: number, span: number;
   if (c.kind === 'time') {
     lo = Math.log(c.ci[0]);
@@ -234,7 +246,8 @@ function Forest({ c, color }: { c: ComparisonX; color: string }) {
   // Direction of "better" on the axis: for lower-is-better metrics, negative = better for B.
   const betterRight = c.betterWhen === 'higher';
   return (
-    <svg width={W} height={22} className="overflow-visible" role="img" aria-label={`Difference ${fmtEffect(c)}, CI ${c.ci[0]} to ${c.ci[1]}`}>
+    <svg width={W} height={22} className="overflow-visible" role="img" aria-label={`Difference ${fmtEffect(c)}, confidence interval ${ciLabel}. ${betterRight ? 'Right' : 'Left'} of the dashed line favours ${bShort}.`}>
+      <title>{`${fmtEffect(c)} (${ciLabel}). The dashed line is no difference; the shaded side favours ${bShort}.`}</title>
       <rect x={betterRight ? W / 2 : 0} y={2} width={W / 2} height={18} fill="#34c759" opacity={0.06} rx={4} />
       <line x1={W / 2} x2={W / 2} y1={0} y2={22} stroke="rgba(0,0,0,.25)" strokeDasharray="2 2" />
       <line x1={x(lo)} x2={x(hi)} y1={11} y2={11} stroke="#1d1d1f" strokeOpacity={0.55} strokeWidth={1.5} strokeLinecap="round" />
@@ -245,14 +258,18 @@ function Forest({ c, color }: { c: ComparisonX; color: string }) {
   );
 }
 
-function Verdict({ c }: { c: ComparisonX }) {
+function Verdict({ c, alpha }: { c: ComparisonX; alpha: number }) {
   if (c.pValue == null) return <span className="inline-flex items-center gap-1.5 text-[12px] text-tertiary"><Dot color="#c7c7cc" />Not enough data</span>;
   if (c.significant) {
     const name = (c.winner === 'b' ? c.bName : c.aName).split(/\s[—-]\s/)[0];
     return (
-      <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-label">
-        <Dot color="#34c759" />
-        {name} better
+      <span className="text-[13px] font-medium text-label">
+        <span className="inline-flex items-center gap-1.5">
+          <Dot color="#34c759" />
+          {name} better
+        </span>
+        {/* Significant on its own, but not once the number of comparisons on this page is accounted for. */}
+        {c.pHolm != null && c.pHolm >= alpha && <span className="block pl-3.5 text-[11px] font-normal text-tertiary">Not after Holm correction</span>}
       </span>
     );
   }
@@ -288,7 +305,8 @@ function Comparisons({ a }: { a: StudyAnalyticsX }) {
         const bi = vIndex(first.b.variantId);
         let lastGroup = '';
         return (
-          <Panel key={first.a.variantId + first.b.variantId} className="mb-6 overflow-hidden">
+          <Panel key={first.a.variantId + first.b.variantId} className="mb-6 overflow-x-auto">
+           <div className="min-w-[1060px]">
             <div className="grid grid-cols-[minmax(220px,1.6fr)_90px_90px_196px_70px_88px_minmax(150px,1fr)] items-center gap-x-4 border-b border-separator px-6 py-3 text-[12px] font-medium text-tertiary">
               <span>Metric</span>
               <span className="flex items-center gap-1.5 text-right"><Dot color={variantColor(ai)} />{first.aName.split(/\s[—-]\s/)[0]}</span>
@@ -328,7 +346,7 @@ function Comparisons({ a }: { a: StudyAnalyticsX }) {
                       {fmtEffect(c)}
                       {c.effectLabel && c.kind !== 'proportion' && <span className="block text-[11px] text-tertiary">{c.effectLabel}</span>}
                     </span>
-                    <Verdict c={c} />
+                    <Verdict c={c} alpha={a.alpha} />
                   </button>
                   {isOpen && (
                     <div className="border-b border-separator bg-canvas/50 px-6 py-4 pl-11 text-[13px] leading-relaxed text-secondary">
@@ -354,6 +372,7 @@ function Comparisons({ a }: { a: StudyAnalyticsX }) {
                 </Fragment>
               );
             })}
+           </div>
           </Panel>
         );
       })}
@@ -375,31 +394,32 @@ function TaskTable({ a }: { a: StudyAnalyticsX }) {
       />
       <Panel className="overflow-x-auto">
         <table className="w-full min-w-[1240px] border-collapse text-[13px]">
+          <caption className="sr-only">Task metrics per variant, with {Math.round(a.confidenceLevel * 100)}% confidence intervals</caption>
           <thead>
             <tr className="border-b border-separator text-left">
-              <th className={cn(head, 'pl-6')}>Task</th>
-              <th className={head}>Success</th>
-              <th className={head}>Outcomes</th>
-              <th className={head} title="Attempts scored 2 · 1 · 0, and the median score">Completion</th>
-              <th className={cn(head, 'text-right')} title="Attempts that got general prompts / a direct cue">Assisted</th>
-              <th className={cn(head, 'text-right')}>Time</th>
-              <th className={cn(head, 'text-right')}>Median</th>
-              <th className={cn(head, 'text-right')}>SEQ</th>
-              <th className={cn(head, 'text-right')}>Clicks</th>
-              <th className={cn(head, 'text-right')} title="Clicks that changed nothing (dead clicks)">Misclicks</th>
-              <th className={cn(head, 'text-right')}>Rage</th>
-              <th className={cn(head, 'text-right')}>Errors</th>
-              <th className={cn(head, 'text-right')} title="Mean revisits to an already-seen page per attempt">Backtracks</th>
-              <th className={cn(head, 'pr-6 text-right')}>Lostness</th>
+              <th scope="col" className={cn(head, 'pl-6')}>Task</th>
+              <th scope="col" className={head}>Success</th>
+              <th scope="col" className={head}>Outcomes</th>
+              <th scope="col" className={head} title="Attempts scored 2 · 1 · 0, and the median score">Completion</th>
+              <th scope="col" className={cn(head, 'text-right')} title="Attempts that got general prompts / a direct cue">Assisted</th>
+              <th scope="col" className={cn(head, 'text-right')}>Time</th>
+              <th scope="col" className={cn(head, 'text-right')}>Median</th>
+              <th scope="col" className={cn(head, 'text-right')}>SEQ</th>
+              <th scope="col" className={cn(head, 'text-right')}>Clicks</th>
+              <th scope="col" className={cn(head, 'text-right')} title="Clicks that changed nothing (dead clicks)">Misclicks</th>
+              <th scope="col" className={cn(head, 'text-right')}>Rage</th>
+              <th scope="col" className={cn(head, 'text-right')}>Errors</th>
+              <th scope="col" className={cn(head, 'text-right')} title="Mean revisits to an already-seen page per attempt">Backtracks</th>
+              <th scope="col" className={cn(head, 'pr-6 text-right')}>Lostness</th>
             </tr>
           </thead>
           <tbody>
             {a.tasks.map((t) => (
               <Fragment key={t.stepId}>
                 <tr>
-                  <td colSpan={14} className="px-6 pb-1 pt-4 text-[13px] font-semibold text-label">
+                  <th scope="colgroup" colSpan={14} className="px-6 pb-1 pt-4 text-left text-[13px] font-semibold text-label">
                     {t.title}
-                  </td>
+                  </th>
                 </tr>
                 {vs.map((v) => {
                   const vi = a.variants.indexOf(v);
@@ -407,19 +427,19 @@ function TaskTable({ a }: { a: StudyAnalyticsX }) {
                   if (!m) return null;
                   return (
                     <tr key={v.variantId} className="border-b border-separator/70 last:border-0">
-                      <td className="whitespace-nowrap py-2 pl-6 pr-2 text-secondary" title={v.name}>
+                      <th scope="row" className="whitespace-nowrap py-2 pl-6 pr-2 text-left font-normal text-secondary" title={v.name}>
                         <span className="inline-flex max-w-[180px] items-center gap-1.5">
                           <Dot color={variantColor(vi)} />
                           <span className="truncate">{v.name}</span>
                           <span className="shrink-0 text-tertiary tabular-nums">n {m.n}</span>
                         </span>
-                      </td>
+                      </th>
                       <td className="px-2 py-2">
                         <div className="flex items-center gap-2.5">
                           <CIBar ci={m.successRate} color={variantColor(vi)} width={84} />
                           <span className="w-10 font-medium tabular-nums text-label">{pct(m.successRate?.estimate)}</span>
                           <span className="whitespace-nowrap text-[11px] text-tertiary tabular-nums">
-                            {m.successRate ? `${Math.round(m.successRate.low * 100)}–${Math.round(m.successRate.high * 100)}` : ''}
+                            {m.successRate ? `${Math.round(m.successRate.low * 100)}–${Math.round(m.successRate.high * 100)}%` : ''}
                           </span>
                         </div>
                       </td>
@@ -488,7 +508,78 @@ function TaskTable({ a }: { a: StudyAnalyticsX }) {
 
 const axisProps = { tick: { fill: '#86868b', fontSize: 12 }, axisLine: false, tickLine: false } as const;
 
-function ChartCard({ title, caption, legend, children }: { title: string; caption?: string; legend?: ReactNode; children: ReactNode }) {
+// ── Observation checklist ───────────────────────────────────────────────────
+
+function ObservedTable({ a }: { a: StudyAnalyticsX }) {
+  const items = a.observations ?? [];
+  if (!items.length) return null;
+  const vs = a.variants.filter((v) => v.sessions > 0);
+  const head = 'px-3 py-3 text-[12px] font-medium text-tertiary';
+  return (
+    <section data-testid="observed-table">
+      <SectionTitle
+        title="Observed"
+        caption="Your private checklist: how many participants did each thing on their own. Counted out of the sessions that reached a step where it is watched. “Before any hint” leaves out those who only did it after an assistance prompt or a moderator probe in that step."
+      />
+      <Panel className="overflow-x-auto">
+        <table className="w-full border-collapse text-[13px]">
+          <caption className="sr-only">Observation checklist: participants who did each thing, per variant</caption>
+          <thead>
+            <tr className="border-b border-separator text-left">
+              <th scope="col" className={cn(head, 'pl-6')}>Observation</th>
+              {vs.map((v) => (
+                <th key={v.variantId} scope="col" className={head} title={v.name}>
+                  <span className="inline-flex max-w-[200px] items-center gap-1.5">
+                    <Dot color={variantColor(a.variants.indexOf(v))} />
+                    <span className="truncate">{v.name}</span>
+                  </span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((o) => (
+              <tr key={o.id} className="border-b border-separator/70 last:border-0">
+                <th scope="row" className="max-w-[360px] py-2.5 pl-6 pr-3 text-left align-top font-medium text-label" title={o.description}>
+                  {o.label}
+                </th>
+                {vs.map((v) => {
+                  const c = o.variants.find((x) => x.variantId === v.variantId);
+                  const color = variantColor(a.variants.indexOf(v));
+                  if (!c || !c.n)
+                    return (
+                      <td key={v.variantId} className="px-3 py-2.5 align-top text-tertiary">
+                        — <span className="sr-only">no session reached it</span>
+                      </td>
+                    );
+                  const later = c.observed - c.organic;
+                  return (
+                    <td key={v.variantId} className="px-3 py-2.5 align-top">
+                      <div className="flex items-center gap-2.5">
+                        {/* Solid = before any hint, light = only after one. The numbers next to it say the same. */}
+                        <span className="flex h-1.5 w-[72px] shrink-0 overflow-hidden rounded-full bg-fill" aria-hidden>
+                          <span style={{ width: `${(c.organic / c.n) * 100}%`, background: color }} />
+                          <span style={{ width: `${(later / c.n) * 100}%`, background: color, opacity: 0.35 }} />
+                        </span>
+                        <span className="whitespace-nowrap tabular-nums">
+                          <span className="font-medium text-label">{c.observed}</span>
+                          <span className="text-tertiary"> of {c.n}</span>
+                        </span>
+                        {later > 0 && <span className="whitespace-nowrap text-[11px] text-tertiary tabular-nums">{c.organic} before any hint</span>}
+                      </div>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Panel>
+    </section>
+  );
+}
+
+function ChartCard({ title, caption, legend, alt, children }: { title: string; caption?: string; legend?: ReactNode; alt: string; children: ReactNode }) {
   return (
     <Panel className="p-6">
       <div className="mb-1 flex items-start justify-between gap-3">
@@ -498,7 +589,10 @@ function ChartCard({ title, caption, legend, children }: { title: string; captio
         </div>
         {legend}
       </div>
-      <div className="mt-4 h-[260px]">{children}</div>
+      {/* The numbers behind every chart are in the Tasks table (or the tiles) above; this is their text summary. */}
+      <div className="mt-4 h-[260px]" role="img" aria-label={`${title}. ${alt}`}>
+        {children}
+      </div>
     </Panel>
   );
 }
@@ -517,7 +611,8 @@ function Legend({ vs, all }: { vs: VariantMetricsX[]; all: VariantMetricsX[] }) 
 }
 
 function TipBox({ children }: { children: ReactNode }) {
-  return <div className="rounded-[10px] bg-white/95 px-3 py-2 text-[12px] text-label shadow-[0_6px_24px_rgba(0,0,0,.14),0_0_0_0.5px_rgba(0,0,0,.08)] backdrop-blur-xl tabular-nums">{children}</div>;
+  // Opaque, per DESIGN.md: chart marks must not show through a popover.
+  return <div className="rounded-[10px] bg-white px-3 py-2 text-[12px] text-label shadow-[0_6px_24px_rgba(0,0,0,.14),0_0_0_0.5px_rgba(0,0,0,.08)] tabular-nums">{children}</div>;
 }
 
 const short = (s: string, n = 18) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
@@ -525,25 +620,39 @@ const short = (s: string, n = 18) => (s.length > n ? s.slice(0, n - 1) + '…' :
 function Charts({ a }: { a: StudyAnalyticsX }) {
   const vs = a.variants.filter((v) => v.sessions > 0);
   const key = (v: VariantMetricsX) => `v${a.variants.indexOf(v)}`;
-  const successData = a.tasks.map((t) => {
-    const row: Record<string, unknown> = { task: short(t.title) };
+  // Axis labels must stay distinct and readable: full-ish titles for a few tasks, numbers for many
+  // (two long titles with the same first words used to collapse into the same label).
+  const shortTitles = a.tasks.map((t) => short(t.title, a.tasks.length > 3 ? 14 : 22));
+  const many = a.tasks.length > 5 || new Set(shortTitles).size < shortTitles.length;
+  const tick = (i: number) => (many ? `Task ${i + 1}` : shortTitles[i] ?? '');
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  const successData = a.tasks.map((t, i) => {
+    const row: Record<string, unknown> = { task: tick(i), full: many ? `Task ${i + 1}: ${t.title}` : t.title };
     for (const v of vs) {
       const m = v.tasks.find((x) => x.stepId === t.stepId);
       if (m?.successRate) {
-        row[key(v)] = m.successRate.estimate * 100;
-        row[`${key(v)}e`] = [(m.successRate.estimate - m.successRate.low) * 100, (m.successRate.high - m.successRate.estimate) * 100];
-        row[`${key(v)}n`] = `${m.successes}/${m.n}`;
+        const est = clamp(m.successRate.estimate, 0, 1);
+        const lo = clamp(m.successRate.low, 0, est);
+        const hi = clamp(m.successRate.high, est, 1);
+        row[key(v)] = est * 100;
+        // Whiskers stay inside the 0–100% axis.
+        row[`${key(v)}e`] = [(est - lo) * 100, (hi - est) * 100];
+        row[`${key(v)}n`] = `${m.successes} of ${m.n}, CI ${Math.round(lo * 100)}–${Math.round(hi * 100)}%`;
       }
     }
     return row;
   });
-  const seqData = a.tasks.map((t) => {
-    const row: Record<string, unknown> = { task: short(t.title) };
+  const seqData = a.tasks.map((t, i) => {
+    const row: Record<string, unknown> = { task: tick(i), full: many ? `Task ${i + 1}: ${t.title}` : t.title };
     for (const v of vs) {
       const m = v.tasks.find((x) => x.stepId === t.stepId);
       if (m?.seq) {
-        row[key(v)] = m.seq.estimate;
-        row[`${key(v)}e`] = [m.seq.estimate - m.seq.low, m.seq.high - m.seq.estimate];
+        const est = clamp(m.seq.estimate, 1, 7);
+        const lo = clamp(m.seq.low, 1, est);
+        const hi = clamp(m.seq.high, est, 7);
+        row[key(v)] = est;
+        row[`${key(v)}e`] = [est - lo, hi - est];
+        row[`${key(v)}n`] = `n ${m.seqValues?.length ?? m.n}, CI ${lo.toFixed(1)}–${hi.toFixed(1)}`;
       }
     }
     return row;
@@ -554,7 +663,8 @@ function Charts({ a }: { a: StudyAnalyticsX }) {
     v,
     pts: a.tasks.flatMap((t, ti) => {
       const m = v.tasks.find((x) => x.stepId === t.stepId);
-      return (m?.successTimesMs ?? []).map((ms, k) => ({
+      // A log axis has no place for zero or negative times.
+      return (m?.successTimesMs ?? []).filter((ms) => ms > 0).map((ms, k) => ({
         x: ti + (nV > 1 ? (vi / (nV - 1) - 0.5) * 0.36 : 0) + (((k * 7919) % 100) / 100 - 0.5) * 0.12,
         y: ms / 1000,
         task: t.title,
@@ -562,7 +672,7 @@ function Charts({ a }: { a: StudyAnalyticsX }) {
     }),
     geo: a.tasks.map((t, ti) => {
       const m = v.tasks.find((x) => x.stepId === t.stepId);
-      return m?.timeOnTaskMs ? { x: ti + (nV > 1 ? (vi / (nV - 1) - 0.5) * 0.36 : 0), y: m.timeOnTaskMs.estimate / 1000, task: t.title, geo: true } : null;
+      return m?.timeOnTaskMs && m.timeOnTaskMs.estimate > 0 ? { x: ti + (nV > 1 ? (vi / (nV - 1) - 0.5) * 0.36 : 0), y: m.timeOnTaskMs.estimate / 1000, task: t.title, geo: true } : null;
     }).filter(Boolean) as { x: number; y: number; task: string; geo: boolean }[],
   }));
   const susSeries = vs.map((v, vi) => ({
@@ -571,12 +681,29 @@ function Charts({ a }: { a: StudyAnalyticsX }) {
   }));
   const anyTime = timeSeries.some((s) => s.pts.length);
   const anySus = susSeries.some((s) => s.pts.length);
-  const anySeq = seqData.some((r) => Object.keys(r).length > 1);
+  const anySeq = seqData.some((r) => Object.keys(r).length > 2);
+  const anySuccess = successData.some((r) => Object.keys(r).length > 2);
+  const names = vs.map((v) => v.name.split(/\s[—-]\s/)[0]);
+  const perTask = (f: (m: VariantMetricsX['tasks'][number]) => string | null) =>
+    a.tasks
+      .map((t, i) => {
+        const parts = vs.map((v, vi) => {
+          const m = v.tasks.find((x) => x.stepId === t.stepId);
+          const val = m ? f(m) : null;
+          return val ? (vs.length > 1 ? `${names[vi]} ${val}` : val) : null;
+        });
+        return parts.some(Boolean) ? `Task ${i + 1}, ${t.title}: ${parts.filter(Boolean).join(', ')}` : null;
+      })
+      .filter(Boolean)
+      .join('. ') || 'No data yet';
   return (
     <section>
       <SectionTitle title="Charts" caption="Whiskers show confidence intervals at the selected level." />
       <div className="grid gap-6 lg:grid-cols-2">
-        <ChartCard title="Task success" caption="Completion rate per task, adjusted-Wald CI" legend={<Legend vs={vs} all={a.variants} />}>
+        <ChartCard title="Task success" caption="Share of attempts that succeeded, per task, with adjusted-Wald CI" legend={<Legend vs={vs} all={a.variants} />} alt={perTask((m) => (m.successRate ? `${Math.round(m.successRate.estimate * 100)}% (${m.successes} of ${m.n})` : null))}>
+          {!anySuccess ? (
+            <NoData />
+          ) : (
           <ResponsiveContainer>
             <BarChart data={successData} barGap={2} barCategoryGap="28%" margin={{ top: 16, right: 4, left: -16, bottom: 0 }}>
               <CartesianGrid vertical={false} stroke="rgba(0,0,0,.06)" />
@@ -587,10 +714,11 @@ function Charts({ a }: { a: StudyAnalyticsX }) {
                 content={({ active, payload, label }) =>
                   active && payload?.length ? (
                     <TipBox>
-                      <div className="mb-1 font-semibold">{label}</div>
+                      <div className="mb-1 max-w-[260px] font-semibold">{String((payload[0].payload as Record<string, unknown>).full ?? label)}</div>
                       {payload.map((p) => (
                         <div key={String(p.dataKey)} className="flex items-center gap-1.5">
                           <Dot color={String(p.color)} />
+                          {vs.length > 1 && <span className="text-secondary">{String(p.name ?? '').split(/\s[—-]\s/)[0]}</span>}
                           {Math.round(Number(p.value))}% <span className="text-tertiary">({String((p.payload as Record<string, unknown>)[`${p.dataKey}n`] ?? '')})</span>
                         </div>
                       ))}
@@ -601,14 +729,15 @@ function Charts({ a }: { a: StudyAnalyticsX }) {
               {vs.map((v) => (
                 <Bar key={key(v)} dataKey={key(v)} name={v.name} fill={variantColor(a.variants.indexOf(v))} radius={[4, 4, 0, 0]} maxBarSize={34} isAnimationActive={false}>
                   <ErrorBar dataKey={`${key(v)}e`} width={5} strokeWidth={1.25} stroke="#1d1d1f" strokeOpacity={0.6} />
-                  {vs.length <= 2 && <LabelList dataKey={key(v)} position="insideBottom" offset={6} formatter={(val: unknown) => `${Math.round(Number(val))}`} style={{ fill: '#fff', fontSize: 11, fontWeight: 600 }} />}
+                  {vs.length <= 2 && <LabelList dataKey={key(v)} position="insideBottom" offset={6} formatter={(val: unknown) => (Number(val) >= 12 ? `${Math.round(Number(val))}` : '')} style={{ fill: '#fff', fontSize: 11, fontWeight: 600 }} />}
                 </Bar>
               ))}
             </BarChart>
           </ResponsiveContainer>
+          )}
         </ChartCard>
 
-        <ChartCard title="Time on task" caption="Successful attempts (log scale); ring = geometric mean" legend={<Legend vs={vs} all={a.variants} />}>
+        <ChartCard title="Time on task" caption="Successful attempts (log scale); ring = geometric mean" legend={<Legend vs={vs} all={a.variants} />} alt={perTask((m) => (m.timeOnTaskMs ? `geometric mean ${secs(m.timeOnTaskMs.estimate)} over ${m.successTimesMs.length} successful attempts` : null))}>
           {anyTime ? (
             <ResponsiveContainer>
               <ScatterChart margin={{ top: 12, right: 8, left: -12, bottom: 0 }}>
@@ -618,7 +747,7 @@ function Charts({ a }: { a: StudyAnalyticsX }) {
                   dataKey="x"
                   domain={[-0.5, a.tasks.length - 0.5]}
                   ticks={a.tasks.map((_, i) => i)}
-                  tickFormatter={(i) => short(a.tasks[i]?.title ?? '')}
+                  tickFormatter={(i) => tick(Number(i))}
                   {...axisProps}
                 />
                 <YAxis type="number" dataKey="y" scale="log" domain={['auto', 'auto']} allowDataOverflow={false} tickFormatter={(v) => secs(Number(v) * 1000)} {...axisProps} />
@@ -629,7 +758,7 @@ function Charts({ a }: { a: StudyAnalyticsX }) {
                     const p = payload?.[0]?.payload as { y: number; task: string; geo?: boolean } | undefined;
                     return active && p ? (
                       <TipBox>
-                        <div className="font-semibold">{p.task}</div>
+                        <div className="max-w-[260px] font-semibold">{p.task}</div>
                         {p.geo ? 'Geometric mean ' : ''}
                         {secs(p.y * 1000)}
                       </TipBox>
@@ -656,7 +785,12 @@ function Charts({ a }: { a: StudyAnalyticsX }) {
           )}
         </ChartCard>
 
-        <ChartCard title="SUS scores" caption="One dot per participant; bar = mean with CI; line = average 68" legend={<Legend vs={vs} all={a.variants} />}>
+        <ChartCard
+          title="SUS scores"
+          caption="One dot per participant; bar = mean with CI; dashed line = industry average 68"
+          legend={<Legend vs={vs} all={a.variants} />}
+          alt={vs.map((v, vi) => (v.susScores.length ? `${names[vi]}: ${v.susScores.length} scores${v.sus ? `, mean ${v.sus.estimate.toFixed(1)}, confidence interval ${v.sus.low.toFixed(1)} to ${v.sus.high.toFixed(1)}` : ''}` : null)).filter(Boolean).join('. ') || 'No data yet'}
+        >
           {anySus ? (
             <ResponsiveContainer>
               <ScatterChart margin={{ top: 12, right: 12, left: 0, bottom: 0 }}>
@@ -670,8 +804,8 @@ function Charts({ a }: { a: StudyAnalyticsX }) {
                     <ReferenceLine
                       key={v.variantId + 'ci'}
                       segment={[
-                        { x: v.sus.low, y: vi },
-                        { x: v.sus.high, y: vi },
+                        { x: clamp(v.sus.low, 0, 100), y: vi },
+                        { x: clamp(v.sus.high, 0, 100), y: vi },
                       ]}
                       stroke={variantColor(a.variants.indexOf(v))}
                       strokeWidth={6}
@@ -710,7 +844,7 @@ function Charts({ a }: { a: StudyAnalyticsX }) {
           )}
         </ChartCard>
 
-        <ChartCard title="Ease by task (SEQ)" caption="1 very difficult – 7 very easy; line = average 5.5" legend={<Legend vs={vs} all={a.variants} />}>
+        <ChartCard title="Ease by task (SEQ)" caption="1 very difficult – 7 very easy (axis starts at 1); dashed line = typical average 5.5" legend={<Legend vs={vs} all={a.variants} />} alt={perTask((m) => (m.seq ? `mean ${m.seq.estimate.toFixed(1)} of 7` : null))}>
           {anySeq ? (
             <ResponsiveContainer>
               <BarChart data={seqData} baseValue={1} barGap={2} barCategoryGap="28%" margin={{ top: 16, right: 4, left: -24, bottom: 0 }}>
@@ -723,11 +857,12 @@ function Charts({ a }: { a: StudyAnalyticsX }) {
                   content={({ active, payload, label }) =>
                     active && payload?.length ? (
                       <TipBox>
-                        <div className="mb-1 font-semibold">{label}</div>
+                        <div className="mb-1 max-w-[260px] font-semibold">{String((payload[0].payload as Record<string, unknown>).full ?? label)}</div>
                         {payload.map((p) => (
                           <div key={String(p.dataKey)} className="flex items-center gap-1.5">
                             <Dot color={String(p.color)} />
-                            {Number(p.value).toFixed(1)}
+                            {vs.length > 1 && <span className="text-secondary">{String(p.name ?? '').split(/\s[—-]\s/)[0]}</span>}
+                            {Number(p.value).toFixed(1)} <span className="text-tertiary">({String((p.payload as Record<string, unknown>)[`${p.dataKey}n`] ?? '')})</span>
                           </div>
                         ))}
                       </TipBox>
@@ -735,7 +870,7 @@ function Charts({ a }: { a: StudyAnalyticsX }) {
                   }
                 />
                 {vs.map((v) => (
-                  <Bar key={key(v)} dataKey={key(v)} fill={variantColor(a.variants.indexOf(v))} radius={[4, 4, 0, 0]} maxBarSize={34} isAnimationActive={false}>
+                  <Bar key={key(v)} dataKey={key(v)} name={v.name} fill={variantColor(a.variants.indexOf(v))} radius={[4, 4, 0, 0]} maxBarSize={34} isAnimationActive={false}>
                     <ErrorBar dataKey={`${key(v)}e`} width={5} strokeWidth={1.25} stroke="#1d1d1f" strokeOpacity={0.6} />
                   </Bar>
                 ))}

@@ -87,6 +87,41 @@ export interface StudyAnalyticsX extends StudyAnalytics {
   tasks: { stepId: string; title: string }[];
   instruments: InstrumentId[];
   notes: string[];
+  /** Observation checklist: "observed / n" per item and variant (absent from older servers). */
+  observations?: ObservationSummary[];
+}
+
+export interface ObservationHit {
+  stepId: string;
+  stepTitle: string;
+  t: number;
+  rule: string;
+  detail: string;
+  afterAssist: boolean;
+}
+
+export interface SessionObservation {
+  id: string;
+  label: string;
+  description?: string;
+  stepIds: string[];
+  reached: boolean;
+  observed: boolean;
+  organic: boolean;
+  hits: ObservationHit[];
+}
+
+export interface ObservationCount {
+  n: number;
+  observed: number;
+  organic: number;
+}
+
+export interface ObservationSummary extends ObservationCount {
+  id: string;
+  label: string;
+  description?: string;
+  variants: ({ variantId: string; name: string } & ObservationCount)[];
 }
 
 export interface SessionRow extends Session {
@@ -132,6 +167,14 @@ export interface Note {
 }
 
 export interface SessionDetail {
+  /** True when opened through a share link: view only. */
+  shared?: boolean;
+  /** The session's share-link token when sharing is on (owner only). */
+  shareToken?: string | null;
+  /** The participant's personal continue link, while one is live. */
+  resumeLink?: { token: string; linkToken: string; expiresAt: number } | null;
+  /** The session is unfinished and can be given a continue link. */
+  canResume?: boolean;
   session: Session & { preview?: boolean };
   effectiveStatus: Session['status'];
   variantName: string | null;
@@ -149,6 +192,8 @@ export interface SessionDetail {
   prevSessionId: string | null;
   nextSessionId: string | null;
   participantFields?: ParticipantFieldCol[];
+  /** Observation checklist of this session (absent from older servers, empty without a checklist). */
+  observations?: SessionObservation[];
 }
 
 export interface FlatPoint {

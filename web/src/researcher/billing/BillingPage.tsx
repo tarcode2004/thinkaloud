@@ -21,6 +21,17 @@ export default function BillingPage() {
   const toast = useToast();
   const [opening, setOpening] = useState(false);
   const started = useRef(false);
+  // Back from Stripe via the browser's back button: the page is restored from the back/forward
+  // cache exactly as it was left, so drop the "opening checkout" state and re-read the plan.
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      setOpening(false);
+      void reload();
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, [reload]);
 
   // Arrived from sign-up with a plan picked on the pricing page: continue straight to Checkout.
   useEffect(() => {
@@ -45,7 +56,7 @@ export default function BillingPage() {
     return () => clearInterval(t);
   }, [checkout, data, reload]);
 
-  if (error) return <Page><Callout tone="error" icon={<AlertCircle className="size-4" />} title="Couldn’t load billing">{errorMessage(error)}</Callout></Page>;
+  if (error) return <Page><Callout tone="error" icon={<AlertCircle className="size-4" />} title="Couldn’t load billing">{errorMessage(error)} <button className="font-medium text-brand-500 hover:underline" onClick={() => void reload()}>Try again</button></Callout></Page>;
   if (!data) return <Page><div className="flex justify-center py-24"><Spinner /></div></Page>;
   if (!data.enabled) {
     return (
@@ -56,7 +67,7 @@ export default function BillingPage() {
   }
 
   const subscribed = SUBSCRIBED.has(data.status);
-  if (opening) return <Page><div className="flex flex-col items-center gap-3 py-24 text-[15px] text-secondary"><Spinner />Opening secure checkout…</div></Page>;
+  if (opening) return <Page><div className="flex flex-col items-center gap-3 py-24 text-[15px] text-secondary" role="status"><Spinner />Opening secure checkout…</div></Page>;
   return (
     <Page>
       <div className="space-y-10">
@@ -99,6 +110,13 @@ function Page({ children }: { children: React.ReactNode }) {
 function useAction() {
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
+  // `busy` stays set while the browser leaves for Stripe; clear it if the page comes back from the
+  // back/forward cache, or the button would spin forever.
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => e.persisted && setBusy(null);
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
   const run = async (key: string, fn: () => Promise<unknown>) => {
     setBusy(key);
     try {
@@ -262,10 +280,15 @@ function SpendLimit({ data, plan }: { data: BillingOverview; plan: BillingPlan }
   const [on, setOn] = useState(data.spendCapCents != null);
   const [dollars, setDollars] = useState(data.spendCapCents != null ? String(data.spendCapCents / 100) : String((plan.monthlyPriceCents * 2) / 100));
   const [saving, setSaving] = useState(false);
+  // Follow the server when the saved limit changes (saved here, in another tab, or by a plan change).
+  useEffect(() => {
+    setOn(data.spendCapCents != null);
+    if (data.spendCapCents != null) setDollars(String(data.spendCapCents / 100));
+  }, [data.spendCapCents]);
   const min = plan.monthlyPriceCents / 100;
   const save = async (enabled: boolean) => {
     const cents = Math.round(Number(dollars) * 100);
-    if (enabled && (!Number.isFinite(cents) || cents < plan.monthlyPriceCents)) return toast(`Enter at least ${money(plan.monthlyPriceCents, plan.currency)}.`, 'error');
+    if (enabled && (!Number.isFinite(cents) || cents < plan.monthlyPriceCents)) return toast(`Enter at least ${money(plan.monthlyPriceCents, plan.currency)} (the plan price).`, 'error');
     setSaving(true);
     try {
       await billingApi.settings(enabled ? cents : null);
@@ -273,6 +296,7 @@ function SpendLimit({ data, plan }: { data: BillingOverview; plan: BillingPlan }
       notifyBillingChanged();
     } catch (e) {
       toast(errorMessage(e), 'error');
+      if (!enabled) setOn(true); // turning it off failed: the limit is still in force
     } finally {
       setSaving(false);
     }
@@ -301,6 +325,7 @@ function SpendLimit({ data, plan }: { data: BillingOverview; plan: BillingPlan }
                   step="1"
                   value={dollars}
                   onChange={(e) => setDollars(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && void save(true)}
                   aria-label="Monthly limit"
                   className="h-9 w-full rounded-[10px] border border-black/10 bg-white pl-7 pr-3 text-right text-[14px] tabular-nums focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/15"
                 />

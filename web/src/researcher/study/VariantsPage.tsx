@@ -4,17 +4,18 @@ import type { Variant } from '@thinkaloud/shared';
 import { api } from '../../lib/api.ts';
 import { Button, cn, Select } from '../../ui/index.tsx';
 import { useToast } from '../../ui/toast.tsx';
-import { InlineEdit, Switch } from '../components/index.tsx';
+import { ConfirmDialog, InlineEdit, Switch } from '../components/index.tsx';
 import { errorMessage } from '../lib.ts';
 import { useStudy } from './StudyContext.tsx';
 
 const COLORS = ['bg-brand-500', 'bg-sys-teal', 'bg-sys-green', 'bg-sys-orange', 'bg-sys-indigo', 'bg-sys-pink'];
 
 export default function VariantsPage() {
-  const { detail, update } = useStudy();
+  const { detail, update, reload } = useStudy();
   const { variants, protocols, apps } = detail;
   const toast = useToast();
   const [adding, setAdding] = useState(false);
+  const [deleting, setDeleting] = useState<Variant | null>(null);
   const active = variants.filter((v) => v.active);
   const totalW = active.reduce((s, v) => s + (v.weight || 0), 0);
   const share = (v: Variant) => (v.active && totalW > 0 ? v.weight / totalW : 0);
@@ -46,6 +47,8 @@ export default function VariantsPage() {
     try {
       await api.del(`/api/variants/${v.id}`);
       update((d) => ({ ...d, variants: d.variants.filter((x) => x.id !== v.id) }));
+      void reload(); // links pinned to this variant change on the server
+      setDeleting(null);
     } catch (e) {
       toast(errorMessage(e), 'error');
     }
@@ -88,7 +91,7 @@ export default function VariantsPage() {
           <div key={v.id} className={cn('grid grid-cols-1 items-center gap-3 px-5 py-3.5 md:grid-cols-[minmax(120px,1fr)_minmax(160px,1.2fr)_minmax(160px,1.2fr)_220px_64px_40px] md:gap-4', i > 0 && 'border-t border-separator', !v.active && 'opacity-55')} data-testid="variant-row">
             <div className="flex items-center gap-2">
               <span className={cn('size-2.5 shrink-0 rounded-full', COLORS[i % COLORS.length])} />
-              <InlineEdit value={v.name} onSave={(name) => patch(v, { name })} className="-ml-1.5 text-[15px] font-medium" inputClassName="text-[15px] w-full" />
+              <InlineEdit label="Variant name" maxLength={100} value={v.name} onSave={(name) => patch(v, { name })} className="-ml-1.5 text-[15px] font-medium" inputClassName="text-[15px] w-full" />
             </div>
             <Select value={v.protocolId} onChange={(e) => patch(v, { protocolId: e.target.value })} aria-label="Protocol" className="h-9">
               {protocols.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -107,14 +110,14 @@ export default function VariantsPage() {
                 disabled={!v.active}
                 onChange={(e) => update((d) => ({ ...d, variants: d.variants.map((x) => (x.id === v.id ? { ...x, weight: Number(e.target.value) } : x)) }))}
                 onPointerUp={(e) => patch(v, { weight: Number((e.target as HTMLInputElement).value) })}
-                onKeyUp={(e) => patch(v, { weight: Number((e.target as HTMLInputElement).value) })}
+                onKeyUp={(e) => /^(Arrow|Home|End|Page)/.test(e.key) && patch(v, { weight: Number((e.target as HTMLInputElement).value) })}
                 className="w-full accent-brand-500"
-                aria-label="Weight"
+                aria-label={`Weight of variant ${v.name}`}
               />
               <span className="w-16 shrink-0 text-right text-[13px] tabular-nums text-secondary"><span className="font-medium text-label">{Math.round(share(v) * 100)}%</span> · {v.weight}</span>
             </div>
-            <Switch checked={v.active} onChange={(active) => patch(v, { active })} label="Active" />
-            <button onClick={() => remove(v)} disabled={variants.length <= 1} className="justify-self-end rounded-full p-1.5 text-tertiary hover:bg-sys-red/10 hover:text-sys-red disabled:opacity-30" aria-label="Delete variant" title={variants.length <= 1 ? 'A study needs at least one variant' : 'Delete variant'}>
+            <Switch checked={v.active} onChange={(active) => patch(v, { active })} label={`Variant ${v.name} active`} />
+            <button onClick={() => setDeleting(v)} disabled={variants.length <= 1} className="justify-self-end rounded-full p-1.5 text-tertiary hover:bg-sys-red/10 hover:text-sys-red disabled:opacity-30" aria-label={`Delete variant ${v.name}`} title={variants.length <= 1 ? 'A study needs at least one variant' : 'Delete variant'}>
               <Trash2 className="size-4" />
             </button>
             {v.appId && (
@@ -136,6 +139,10 @@ export default function VariantsPage() {
       {apps.some((a) => a.status !== 'ready') && variants.some((v) => v.appId && apps.find((a) => a.id === v.appId)?.status !== 'ready') && (
         <p className="mt-3 text-[13px] text-[#c93400]">A variant uses an app that is not ready. The study can go live once its build finishes.</p>
       )}
+
+      <ConfirmDialog open={!!deleting} onClose={() => setDeleting(null)} onConfirm={() => (deleting ? remove(deleting) : undefined)} title={`Delete variant ${deleting?.name ?? ''}?`} confirmLabel="Delete variant">
+        New participants are no longer assigned to it, and your preview sessions of it are removed. A variant that already has participant sessions can’t be deleted; turn it off instead.
+      </ConfirmDialog>
 
       <div className="mt-10 grid gap-8 text-[13px] leading-relaxed text-secondary md:grid-cols-3">
         <div><div className="text-[15px] font-semibold text-label">Weights</div>Weights are relative. 1 and 1 means a 50/50 split. 2 and 1 sends twice as many people to the first variant. A weight of 0 stops new assignments.</div>

@@ -4,7 +4,18 @@ import { pApi, type SessionAuth } from './api.ts';
 
 let ctx: AudioContext | null = null;
 export function audioContext(): AudioContext {
-  if (!ctx) ctx = new AudioContext();
+  if (!ctx) {
+    ctx = new AudioContext();
+    // Browsers suspend (or, on iOS, "interrupt") the context when the tab goes to the background or
+    // another app takes the audio session. Meters, the recorder and the WebSocket voice transport all
+    // run on it, so bring it back when the participant returns or touches the page.
+    const wake = () => {
+      if (ctx && ctx.state !== 'running' && ctx.state !== 'closed' && document.visibilityState === 'visible') void ctx.resume().catch(() => {});
+    };
+    document.addEventListener('visibilitychange', wake);
+    document.addEventListener('pointerdown', wake, true);
+    document.addEventListener('keydown', wake, true);
+  }
   if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
   return ctx;
 }
@@ -83,9 +94,12 @@ export class MixedRecorder {
   private rec: MediaRecorder | null = null;
   private seq = 0;
   private uploads: Promise<void>[] = [];
+  /** The server refuses uploads for good (session withdrawn / ended, storage limit, audio not allowed). */
+  private refused = false;
   started = false;
 
-  constructor(private auth: SessionAuth) {
+  /** `track`: 'mixed', or 'mixed_r1' … for the recording that starts after a resumed session (a new file). */
+  constructor(private auth: SessionAuth, readonly track = 'mixed') {
     this.dest = audioContext().createMediaStreamDestination();
   }
 
@@ -106,11 +120,16 @@ export class MixedRecorder {
       return false;
     }
     this.rec.ondataavailable = (e) => {
-      if (!e.data || e.data.size === 0) return;
+      if (!e.data || e.data.size === 0 || this.refused) return;
       const seq = ++this.seq;
-      const p = pApi.audio(this.auth, seq, 'mixed', e.data).catch(async () => {
+      const permanent = (err: unknown) => /\b(410|403|404|413)\b/.test(String((err as Error)?.message));
+      const p = pApi.audio(this.auth, seq, this.track, e.data).catch(async (err) => {
+        // Permanent refusals are not retried, and nothing more is uploaded.
+        if (permanent(err)) return void (this.refused = true);
         await new Promise((r) => setTimeout(r, 2000));
-        await pApi.audio(this.auth, seq, 'mixed', e.data).catch(() => {});
+        await pApi.audio(this.auth, seq, this.track, e.data).catch((err2) => {
+          if (permanent(err2)) this.refused = true;
+        });
       });
       this.uploads.push(p);
     };

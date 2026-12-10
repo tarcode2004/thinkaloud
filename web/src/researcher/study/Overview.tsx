@@ -4,7 +4,7 @@ import { Check, ChevronRight, Copy } from 'lucide-react';
 import { useToast } from '../../ui/toast.tsx';
 import { cn, Stat } from '../../ui/index.tsx';
 import { timeAgo } from '../../lib/hooks.ts';
-import { copy, errorMessage, rApi, type StudySummary } from '../lib.ts';
+import { copy, errorMessage, flushPendingSaves, rApi, type StudySummary } from '../lib.ts';
 import type { ReadinessReport } from '@thinkaloud/shared';
 import { validateProtocol } from '../protocol/validate.ts';
 import { useStudy } from './StudyContext.tsx';
@@ -19,7 +19,11 @@ export default function Overview() {
   const base = `/studies/${study.id}`;
   const [summary, setSummary] = useState<StudySummary | null>(null);
   useEffect(() => {
-    rApi.studies().then((r) => setSummary(r.studies.find((s) => s.id === study.id) ?? null), () => {});
+    let alive = true;
+    rApi.studies().then((r) => alive && setSummary(r.studies.find((s) => s.id === study.id) ?? null), () => {});
+    return () => {
+      alive = false;
+    };
   }, [study.id]);
 
   const active = variants.filter((v) => v.active);
@@ -39,11 +43,15 @@ export default function Overview() {
   // Consent and preview state come from the readiness check (no live probes here: it's cheap).
   const [ready, setReady] = useState<ReadinessReport | null>(null);
   useEffect(() => {
-    const load = () => rApi.readiness(study.id, false).then(setReady, () => {});
+    let alive = true;
+    const load = () => rApi.readiness(study.id, false).then((r) => alive && setReady(r), () => {});
     void load();
     // Coming back from a preview tab: refresh "previewed" without a reload.
     window.addEventListener('focus', load);
-    return () => window.removeEventListener('focus', load);
+    return () => {
+      alive = false;
+      window.removeEventListener('focus', load);
+    };
   }, [study.id, study.updatedAt]);
   const has = (prefix: string) => ready?.items.find((i) => i.id === prefix || i.id.startsWith(prefix + ':'));
   const consentItem = has('consent');
@@ -54,6 +62,7 @@ export default function Overview() {
   const preview = async () => {
     const w = window.open('about:blank', '_blank');
     try {
+      await flushPendingSaves();
       const { url } = await rApi.previewUrl(study.id, active[0]?.id);
       if (w) w.location.href = url;
       else window.open(url, '_blank');
@@ -185,6 +194,7 @@ export default function Overview() {
               <Link to={`${base}/variants`} className="text-[14px] text-brand-500 hover:underline">Edit</Link>
             </div>
             <div className="mt-3 overflow-hidden rounded-[18px] bg-surface ring-1 ring-black/[0.04]">
+              {variants.length === 0 && <p className="px-4 py-3 text-[14px] text-secondary">No variants yet. Add one so participants have something to run.</p>}
               {variants.map((v, i) => {
                 const p = protocols.find((x) => x.id === v.protocolId);
                 const a = apps.find((x) => x.id === v.appId);
@@ -223,6 +233,7 @@ export default function Overview() {
               <p className="px-1 text-[13px] text-secondary">{study.status === 'live' ? mainLink.name : 'Opens once the study is live.'}</p>
               <button
                 onClick={() => { void copy(mainLink.url); toast('Link copied'); }}
+                aria-label={`Copy participant link ${mainLink.url}`}
                 className="mt-2 flex w-full items-center gap-2 rounded-[12px] bg-surface px-3 py-2.5 text-left font-mono text-[12px] ring-1 ring-black/[0.04] transition hover:ring-black/10"
               >
                 <span className="truncate">{mainLink.url}</span>

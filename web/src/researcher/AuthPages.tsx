@@ -4,7 +4,7 @@ import { AlertCircle } from 'lucide-react';
 import { Button, Field, Input } from '../ui/index.tsx';
 import { Logo } from './components/index.tsx';
 import { useAuth } from './auth.tsx';
-import { errorMessage } from './lib.ts';
+import { errorMessage, safeNextPath } from './lib.ts';
 import { ApiError } from '../lib/api.ts';
 import { trialSummary, usePlans } from './billing/api.ts';
 import { GoogleSignInButton, useAuthProviders } from './GoogleSignIn.tsx';
@@ -23,7 +23,8 @@ function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
   const nav = useNavigate();
   // ?plan=<id> (from the pricing section): after signing up, go straight on to Stripe Checkout.
   const planId = params.get('plan');
-  const next = params.get('next') || (planId ? `/billing?start=${encodeURIComponent(planId)}` : '/studies');
+  // `next` comes from the URL: only same-site paths are followed (no open redirect via //host).
+  const next = safeNextPath(params.get('next'), planId ? `/billing?start=${encodeURIComponent(planId)}` : '/studies');
   const plans = usePlans();
   const plan = planId && plans?.enabled ? plans.plans.find((p) => p.id === planId) : undefined;
   const [name, setName] = useState('');
@@ -107,7 +108,7 @@ function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
                 <Input name="password" type="password" required autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(e) => setPassword(e.target.value)} />
               </Field>
               {err && (
-                <p className="flex items-start gap-2 text-[13px] text-[#d70015]">
+                <p className="flex items-start gap-2 text-[13px] text-[#d70015]" role="alert">
                   <AlertCircle className="mt-px size-4 shrink-0" /> {err}
                 </p>
               )}

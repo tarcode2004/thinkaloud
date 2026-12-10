@@ -1,20 +1,25 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { ChevronLeft, ChevronRight, Lock, Trash2, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Link2, Lock, Minus, Trash2, X } from 'lucide-react';
 import type { SessionEvent, Step, TaskOutcome, TaskStep } from '@thinkaloud/shared';
 import { seqQuestion, stepQuestions } from '@thinkaloud/shared';
 import { api } from '../lib/api.ts';
 import { useApiMediaUrl, useAsync } from '../lib/hooks.ts';
 import { Button, FullPageSpinner, Modal, cn } from '../ui/index.tsx';
 import { useToast } from '../ui/toast.tsx';
-import { ResultsNav, useResults } from './ResultsRoutes.tsx';
+import { ResultsNav, useResultsOptional } from './ResultsRoutes.tsx';
 import { Dot, Empty, Panel, Segmented } from './components.tsx';
 import { clock, infoText, OUTCOME_META, secs, susGrade } from './format.ts';
 import { Controls, Stage, Timeline, usePlayerClock, type PlayerClock } from './Player.tsx';
-import type { FlatPoint, Note, SessionDetail as Detail } from './types.ts';
+import type { FlatPoint, Note, ObservationHit, SessionDetail as Detail } from './types.ts';
 
 export default function SessionDetail() {
   const { sessionId = '' } = useParams();
+  return <SessionDetailView sessionId={sessionId} />;
+}
+
+/** The session page. Also rendered, view-only, by a share link (see SharedSession.tsx). */
+export function SessionDetailView({ sessionId }: { sessionId: string }) {
   const { data, error, loading, reload, setData } = useAsync(() => api.get<Detail>(`/api/sessions/${sessionId}`), [sessionId]);
   if (loading && !data) return <FullPageSpinner />;
   if (error || !data)
@@ -32,7 +37,10 @@ interface RREvent {
 }
 
 function Loaded({ d, reload, setData }: { d: Detail; reload: () => void; setData: (d: Detail) => void }) {
-  const { base } = useResults();
+  const base = useResultsOptional()?.base ?? '';
+  const shared = Boolean(d.shared);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [resumeOpen, setResumeOpen] = useState(false);
   const nav = useNavigate();
   const toast = useToast();
   const [params] = useSearchParams();
@@ -49,14 +57,35 @@ function Loaded({ d, reload, setData }: { d: Detail; reload: () => void; setData
   const duration = Math.max(d.durationMs ?? 0, lastEventT, replayDur, 1000);
 
   const audioRef = useRef<HTMLAudioElement>(null);
-  const audioTrack = d.audioTracks[0];
-  const audioSrc = useApiMediaUrl(audioTrack ? `/api/sessions/${sid}/audio?track=${audioTrack}` : null);
-  const audioStart = useMemo(() => {
-    const e = d.events.find((x) => x.kind === 'media.audio_start' && (!(x.data as { track?: string }).track || (x.data as { track?: string }).track === audioTrack));
-    return e ? Number((e.data as { t?: number }).t ?? e.t) : 0;
-  }, [d.events, audioTrack]);
+  // A session continued after a page reload records each stretch as its own file: `mixed`, then
+  // `mixed_r1`, `mixed_r2`, … each aligned by its own media.audio_start. The player plays the stretch
+  // the clock is in.
+  const audioSegments = useMemo(() => {
+    const primary = d.audioTracks[0];
+    if (!primary) return [];
+    const base = primary.replace(/_r\d+$/, '');
+    const tracks = d.audioTracks.filter((tr) => tr === base || new RegExp(`^${base}_r\\d+$`).test(tr));
+    const startOf = (track: string, first: boolean) => {
+      const e = d.events.find((x) => x.kind === 'media.audio_start' && ((x.data as { track?: string }).track === track || (first && !(x.data as { track?: string }).track)));
+      return e ? Number((e.data as { t?: number }).t ?? e.t) : 0;
+    };
+    return (tracks.length ? tracks : [primary]).map((track) => ({ track, start: startOf(track, track === base) })).sort((a, b) => a.start - b.start);
+  }, [d.audioTracks, d.events]);
   const initialT = Number(params.get('t') ?? 0) || 0;
+  const segmentAt = (t: number) => {
+    let i = 0;
+    for (let k = 1; k < audioSegments.length; k++) if (audioSegments[k].start <= t) i = k;
+    return i;
+  };
+  const [segIdx, setSegIdx] = useState(() => segmentAt(initialT));
+  const audioTrack = audioSegments[Math.min(segIdx, audioSegments.length - 1)]?.track;
+  const audioStart = audioSegments[Math.min(segIdx, audioSegments.length - 1)]?.start ?? 0;
+  const audioSrc = useApiMediaUrl(audioTrack ? `/api/sessions/${sid}/audio?track=${audioTrack}` : null);
   const c = usePlayerClock(duration, initialT, audioRef, audioStart);
+  const wantSeg = segmentAt(c.t);
+  useEffect(() => {
+    if (wantSeg !== segIdx) setSegIdx(wantSeg);
+  }, [wantSeg, segIdx]);
   const [audioState, setAudioState] = useState(audioTrack ? 'Loading audio…' : 'No audio');
 
   const [showMouse, setShowMouse] = useState(true);
@@ -66,47 +95,85 @@ function Loaded({ d, reload, setData }: { d: Detail; reload: () => void; setData
   const [confirmDelete, setConfirmDelete] = useState(false);
   const viewport = { w: d.session.device?.viewportW ?? 1280, h: d.session.device?.viewportH ?? 800 };
 
-  // Space toggles play
+  // Player keys when focus is not in a control: Space / K play-pause, ← → 5 s, J / L 10 s.
+  // A focused button, link, field or slider keeps its own keys — Space on the focused Play button must
+  // activate it once, not toggle here and again through its click.
+  const { toggle, seek, tRef } = c;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        c.toggle();
-      }
+      if (confirmDelete || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest?.('input, textarea, select, button, a[href], summary, [contenteditable="true"], [role="slider"], [role="radio"], [role="switch"], [role="dialog"]')) return;
+      const now = tRef.current ?? 0;
+      const key = e.key.toLowerCase();
+      if (e.code === 'Space' || key === 'k') toggle();
+      else if (e.key === 'ArrowLeft') seek(now - 5000);
+      else if (e.key === 'ArrowRight') seek(now + 5000);
+      else if (key === 'j') seek(now - 10_000);
+      else if (key === 'l') seek(now + 10_000);
+      else return;
+      e.preventDefault();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [c]);
+  }, [toggle, seek, tRef, confirmDelete]);
 
   const steps = d.steps;
   const del = async () => {
-    await api.del(`/api/sessions/${sid}`);
-    toast('Session deleted');
-    nav(`${base}/sessions`);
+    try {
+      await api.del(`/api/sessions/${sid}`);
+      toast('Session deleted');
+      nav(`${base}/sessions`);
+    } catch (e) {
+      setConfirmDelete(false);
+      toast((e as Error).message || "Couldn't delete the session", 'error');
+    }
   };
-  const statusText = d.effectiveStatus.replace('_', ' ');
+  const statusText = d.effectiveStatus === 'completed' && d.session.endedEarly ? 'finished early' : d.effectiveStatus.replace('_', ' ');
   const date = new Date(startedAt);
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  const points = useMemo(() => ({ mouse: mouseQ.data?.points ?? [], gaze: gazeQ.data?.points ?? [] }), [mouseQ.data, gazeQ.data]);
+  const mediaNote = [replayQ.error && 'the screen recording', (mouseQ.error || gazeQ.error) && 'pointer and gaze data'].filter(Boolean).join(' and ');
   return (
     <div className="mx-auto max-w-[1480px] px-6 pb-16 pt-8 lg:px-10">
-      <div className="mb-4">
-        <ResultsNav />
-      </div>
+      {!shared && (
+        <div className="mb-4">
+          <ResultsNav />
+        </div>
+      )}
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <Link to={`${base}/sessions`} className="mb-1 inline-flex items-center gap-0.5 text-[13px] text-brand-500 hover:underline">
-            <ChevronLeft className="size-3.5" strokeWidth={2} /> Sessions
-          </Link>
+          {shared ? (
+            <p className="mb-1 text-[13px] text-secondary">Shared session · view only</p>
+          ) : (
+            <Link to={`${base}/sessions`} className="mb-1 inline-flex items-center gap-0.5 text-[13px] text-brand-500 hover:underline">
+              <ChevronLeft className="size-3.5" strokeWidth={2} /> Sessions
+            </Link>
+          )}
           <h1 className="text-[34px] font-bold leading-tight tracking-[-0.022em] text-label">{d.session.participantCode}</h1>
           <p className="mt-1 text-[15px] text-secondary tabular-nums">
-            {d.variantName ?? 'Unknown variant'} · <span className="capitalize">{statusText}</span> · {date.toLocaleDateString(undefined, { month: 'long', day: 'numeric' })} at{' '}
-            {date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })} · {secs(d.durationMs)}
+            {d.variantName ?? 'Unknown variant'} · <span className="capitalize">{statusText}</span> · <time dateTime={date.toISOString()} title={`${date.toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'long' })} (your time zone)`}>
+              {date.toLocaleDateString(undefined, { month: 'long', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) })} at {date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+            </time>{' '}
+            · {secs(d.durationMs)}
             {d.session.device && ` · ${d.session.device.viewportW}×${d.session.device.viewportH}`}
             {d.session.preview && ' · Preview'}
           </p>
+          {d.session.assignment && (
+            <p className="mt-1 text-[13px] text-tertiary" data-testid="session-assignment">
+              Ranked {d.session.assignment.ranking.map((o) => o.label).join(' › ')} · given the middle one
+            </p>
+          )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className={cn('flex items-center gap-2', shared && 'hidden')}>
+          {d.canResume && (
+            <Button variant="secondary" size="sm" onClick={() => setResumeOpen(true)} data-testid="resume-link-open">
+              Continue link
+            </Button>
+          )}
+          <Button variant="secondary" size="sm" onClick={() => setShareOpen(true)} icon={<Link2 className="size-3.5" strokeWidth={2} />}>
+            {d.shareToken ? 'Shared' : 'Share'}
+          </Button>
           <Button variant="secondary" size="sm" disabled={!d.prevSessionId} onClick={() => nav(`${base}/sessions/${d.prevSessionId}`)} icon={<ChevronLeft className="size-3.5" strokeWidth={2} />}>
             Newer
           </Button>
@@ -128,13 +195,23 @@ function Loaded({ d, reload, setData }: { d: Detail; reload: () => void; setData
                 clock={c}
                 replay={replay as never}
                 startedAt={startedAt}
-                points={{ mouse: mouseQ.data?.points ?? [], gaze: gazeQ.data?.points ?? [] }}
+                points={points}
                 showMouse={showMouse}
                 showGaze={showGaze}
                 events={d.events}
                 viewport={viewport}
               />
               {captions && <CurrentCaption events={d.events} t={c.t} />}
+              {d.hasReplay && replayQ.loading && !replay && (
+                <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[12px] text-white/70" role="status">
+                  Loading screen recording…
+                </div>
+              )}
+              {mediaNote && (
+                <div className="absolute left-1/2 top-3 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-[12px] text-white/80" role="alert">
+                  Couldn't load {mediaNote}.
+                </div>
+              )}
             </div>
             <div className="material-dark border-t border-white/[0.06] px-5 pb-4 pt-3">
               <Timeline clock={c} events={d.events} steps={steps} results={d.taskResults} notes={d.notes} />
@@ -165,6 +242,9 @@ function Loaded({ d, reload, setData }: { d: Detail; reload: () => void; setData
           </div>
 
           <StepsPanel d={d} c={c} onChanged={reload} />
+          {!shared && <ResumeLinkDialog open={resumeOpen} onClose={() => setResumeOpen(false)} d={d} onChange={(resumeLink) => setData({ ...d, resumeLink })} />}
+          {!shared && <ShareDialog open={shareOpen} onClose={() => setShareOpen(false)} d={d} onChange={(shareToken) => setData({ ...d, shareToken })} />}
+          <ObservedPanel d={d} seek={c.seek} />
           <ParticipantPanel d={d} />
           <AnswersPanel d={d} />
         </div>
@@ -175,6 +255,7 @@ function Loaded({ d, reload, setData }: { d: Detail; reload: () => void; setData
             <div className="flex items-center justify-between gap-2 border-b border-separator px-4 py-3">
               <Segmented
                 size="sm"
+                label="Side panel"
                 options={[
                   { value: 'transcript', label: 'Transcript' },
                   { value: 'events', label: 'Events' },
@@ -250,49 +331,77 @@ function TranscriptPane({ events, c }: { events: SessionEvent[]; c: PlayerClock 
         .map((e) => ({ t: Number((e.data as { startT?: number }).startT ?? e.t), p: e.kind === 'transcript.participant', text: String((e.data as { text?: string }).text ?? ''), stepId: e.stepId })),
     [events],
   );
+  let current = -1;
+  for (let i = 0; i < lines.length; i++) if (lines[i].t <= c.t) current = i;
+  // The clock ticks ~20×/s; the list below only re-renders when the current line changes.
+  return <TranscriptBody lines={lines} current={current} seek={c.seek} />;
+}
+
+interface Line {
+  t: number;
+  p: boolean;
+  text: string;
+}
+
+const TranscriptBody = memo(function TranscriptBody({ lines, current, seek }: { lines: Line[]; current: number; seek: (t: number) => void }) {
   const [q, setQ] = useState('');
   const box = useRef<HTMLDivElement>(null);
   const userScroll = useRef(0);
-  let current = -1;
-  for (let i = 0; i < lines.length; i++) if (lines[i].t <= c.t) current = i;
+  const touched = () => (userScroll.current = Date.now());
   useEffect(() => {
+    // Follow playback unless the reader is scrolling or searching.
     if (Date.now() - userScroll.current < 4000 || current < 0 || q) return;
     const el = box.current?.querySelector<HTMLElement>(`[data-i="${current}"]`);
     if (el && box.current) {
       const b = box.current;
       const top = el.offsetTop - b.clientHeight / 3;
-      b.scrollTo({ top, behavior: 'smooth' });
+      const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+      b.scrollTo({ top, behavior: calm ? 'auto' : 'smooth' });
     }
   }, [current, q]);
-  const shown = q.trim() ? lines.map((l, i) => ({ ...l, i })).filter((l) => l.text.toLowerCase().includes(q.trim().toLowerCase())) : lines.map((l, i) => ({ ...l, i }));
+  const needle = q.trim().toLowerCase();
+  const shown = useMemo(() => lines.map((l, i) => ({ ...l, i })).filter((l) => !needle || l.text.toLowerCase().includes(needle)), [lines, needle]);
   if (!lines.length) return <div className="p-6 text-[13px] text-tertiary">No transcript for this session.</div>;
   return (
     <div className="flex h-full flex-col">
       <div className="px-4 pt-3">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search transcript" className="h-8 w-full rounded-[9px] bg-fill px-3 text-[13px] outline-none placeholder:text-tertiary focus:ring-4 focus:ring-brand-500/20" />
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search transcript"
+          aria-label="Search transcript"
+          type="search"
+          className="h-8 w-full rounded-[9px] bg-fill px-3 text-[13px] outline-none placeholder:text-tertiary focus:ring-4 focus:ring-brand-500/20"
+        />
+        {needle && (
+          <div className="px-1 pt-1.5 text-[12px] text-tertiary tabular-nums" role="status">
+            {shown.length ? `${shown.length} of ${lines.length} lines` : 'No lines match'}
+          </div>
+        )}
       </div>
-      <div ref={box} className="relative min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-3" onWheel={() => (userScroll.current = Date.now())}>
+      <div ref={box} className="relative min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-3" onWheel={touched} onTouchMove={touched} onPointerDown={touched} onKeyDown={touched}>
         {shown.map((l) => (
           <button
             key={l.i}
             data-i={l.i}
-            onClick={() => c.seek(l.t)}
+            onClick={() => seek(l.t)}
+            aria-current={l.i === current ? 'true' : undefined}
             className={cn(
               'group flex w-full gap-3 rounded-[12px] px-2.5 py-2 text-left transition-colors duration-200',
               l.i === current ? 'bg-brand-500/[0.08]' : 'hover:bg-black/[0.03]',
             )}
           >
-            <span className={cn('w-10 shrink-0 pt-px text-[12px] tabular-nums', l.i === current ? 'text-brand-500' : 'text-tertiary')}>{clock(l.t)}</span>
+            <span className={cn('w-10 shrink-0 pt-px text-[12px] tabular-nums', l.i === current ? 'text-brand-600' : 'text-secondary')}>{clock(l.t)}</span>
             <span className="min-w-0">
-              <span className={cn('block text-[11px] font-semibold', l.p ? 'text-label' : 'text-tertiary')}>{l.p ? 'Participant' : 'Moderator'}</span>
-              <span className={cn('block text-[14px] leading-snug', l.p ? 'text-label' : 'text-secondary')}>{l.text}</span>
+              <span className={cn('block text-[11px] font-semibold', l.p ? 'text-label' : 'text-secondary')}>{l.p ? 'Participant' : 'Moderator'}</span>
+              <span className={cn('block text-[14px] leading-snug [overflow-wrap:anywhere]', l.p ? 'text-label' : 'text-secondary')}>{l.text}</span>
             </span>
           </button>
         ))}
       </div>
     </div>
   );
-}
+});
 
 // ── Events ──────────────────────────────────────────────────────────────────
 
@@ -316,7 +425,15 @@ const KIND_LABEL: Record<string, string> = {
   'app.network_error': 'Network error',
   'app.crash': 'Crash',
   'app.custom': 'Custom event',
+  'app.hover': 'Hover',
   'app.ready': 'App ready',
+  'app.focus': 'Focus',
+  'app.visibility': 'Tab visibility',
+  'task.resume': 'Task resumed',
+  'session.withdraw': 'Withdrew',
+  'session.error': 'Session error',
+  observation: 'Observation',
+  note: 'Note',
   'step.enter': 'Step',
   'step.exit': 'Step exit',
   'task.start': 'Task start',
@@ -327,6 +444,7 @@ const KIND_LABEL: Record<string, string> = {
   'task.assist': 'Assistance',
   'moderator.tool': 'Moderator tool',
   'session.start': 'Session start',
+  'session.resumed': 'Session continued after a reload',
   'session.end': 'Session end',
   'eyetracking.calibrated': 'Eye tracking calibrated',
   'media.audio_start': 'Audio started',
@@ -349,6 +467,11 @@ function describe(e: SessionEvent, steps: Map<string, Step>): string {
   const d = e.data as Record<string, unknown>;
   const el = d.el as { text?: string; selector?: string } | undefined;
   switch (e.kind) {
+    case 'observation':
+      // Runner notes share this kind; only hits of the hidden observation checklist are spelled out.
+      return d.kind === 'checklist' ? `On your checklist: ${String(d.label ?? d.id ?? '')}${d.afterAssist === true ? ' (after a hint)' : ''}` : '';
+    case 'app.hover':
+      return `${el?.text ? `“${el.text}”` : ''} ${el?.selector ? el.selector : ''}${typeof d.dwellMs === 'number' ? ` · ${(d.dwellMs / 1000).toFixed(1)} s` : ''}`.trim();
     case 'app.click':
     case 'app.dead_click':
     case 'app.rage_click':
@@ -362,7 +485,16 @@ function describe(e: SessionEvent, steps: Map<string, Step>): string {
     case 'app.network_error':
       return `${d.method ?? ''} ${d.url ?? ''} ${d.status ?? ''}`.trim();
     case 'app.input':
-      return String(d.selector ?? '');
+    case 'app.change':
+    case 'app.focus':
+      // Field label and selector only: the probe never sends what was typed.
+      return `${el?.text ? `“${el.text}”` : ''} ${el?.selector ?? ''}${typeof d.length === 'number' ? ` · ${d.length} characters` : ''}`.trim();
+    case 'app.scroll':
+      return typeof d.depth === 'number' ? `${Math.round(d.depth * 100)}% of the page` : String(el?.selector ?? '');
+    case 'app.visibility':
+      return d.state === 'hidden' ? 'Left the tab' : 'Back in the tab';
+    case 'app.ready':
+      return String(d.path ?? '');
     case 'app.custom':
       return String(d.name ?? '');
     case 'step.enter':
@@ -383,30 +515,53 @@ function describe(e: SessionEvent, steps: Map<string, Step>): string {
 }
 
 function EventsPane({ events, steps, c }: { events: SessionEvent[]; steps: Step[]; c: PlayerClock }) {
+  // Highlighting needs ±600 ms precision, not every clock tick: 4 updates a second instead of 20.
+  return <EventsBody events={events} steps={steps} t={Math.round(c.t / 250) * 250} seek={c.seek} />;
+}
+
+const EventRow = memo(function EventRow({ e, text, active, seek }: { e: SessionEvent; text: string; active: boolean; seek: (t: number) => void }) {
+  return (
+    <button
+      onClick={() => seek(e.t)}
+      aria-current={active ? 'true' : undefined}
+      // Long sessions have thousands of rows: let the browser skip layout and paint for the ones off screen.
+      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 32px' }}
+      className={cn('flex w-full items-baseline gap-3 rounded-[10px] px-2.5 py-1.5 text-left text-[13px] hover:bg-black/[0.03]', active && 'bg-brand-500/[0.07]')}
+    >
+      <span className="w-10 shrink-0 text-[12px] tabular-nums text-secondary">{clock(e.t)}</span>
+      <span className="inline-flex w-28 shrink-0 items-center gap-1.5 text-secondary">
+        <Dot color={KIND_COLOR[e.kind] ?? '#c7c7cc'} />
+        <span className="truncate">{KIND_LABEL[e.kind] ?? e.kind}</span>
+      </span>
+      <span className="min-w-0 truncate text-label" title={text}>
+        {text}
+      </span>
+    </button>
+  );
+});
+
+const EventsBody = memo(function EventsBody({ events, steps, t, seek }: { events: SessionEvent[]; steps: Step[]; t: number; seek: (t: number) => void }) {
   const [g, setG] = useState<keyof typeof GROUPS>('all');
-  const stepMap = useMemo(() => new Map(steps.map((s) => [s.id, s])), [steps]);
-  const rows = useMemo(() => events.filter((e) => !e.kind.startsWith('transcript.') && !['speech.start', 'speech.stop'].includes(e.kind) && GROUPS[g].test(e.kind)), [events, g]);
+  const rows = useMemo(() => {
+    const stepMap = new Map(steps.map((s) => [s.id, s]));
+    return events
+      .filter((e) => !e.kind.startsWith('transcript.') && !['speech.start', 'speech.stop'].includes(e.kind) && GROUPS[g].test(e.kind))
+      .map((e) => ({ e, text: describe(e, stepMap) }));
+  }, [events, steps, g]);
   return (
     <div className="flex h-full flex-col">
       <div className="px-4 pt-3">
-        <Segmented size="sm" options={Object.entries(GROUPS).map(([k, v]) => ({ value: k as keyof typeof GROUPS, label: v.label }))} value={g} onChange={setG} />
+        <Segmented size="sm" label="Event group" options={Object.entries(GROUPS).map(([k, v]) => ({ value: k as keyof typeof GROUPS, label: v.label }))} value={g} onChange={setG} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-        {rows.map((e, i) => (
-          <button key={i} onClick={() => c.seek(e.t)} className={cn('flex w-full items-baseline gap-3 rounded-[10px] px-2.5 py-1.5 text-left text-[13px] hover:bg-black/[0.03]', Math.abs(e.t - c.t) < 600 && 'bg-brand-500/[0.07]')}>
-            <span className="w-10 shrink-0 text-[12px] tabular-nums text-tertiary">{clock(e.t)}</span>
-            <span className="inline-flex w-28 shrink-0 items-center gap-1.5 text-secondary">
-              <Dot color={KIND_COLOR[e.kind] ?? '#c7c7cc'} />
-              {KIND_LABEL[e.kind] ?? e.kind}
-            </span>
-            <span className="min-w-0 truncate text-label">{describe(e, stepMap)}</span>
-          </button>
+        {rows.map((r, i) => (
+          <EventRow key={i} e={r.e} text={r.text} active={Math.abs(r.e.t - t) < 600} seek={seek} />
         ))}
         {!rows.length && <div className="p-4 text-[13px] text-tertiary">No events in this group.</div>}
       </div>
     </div>
   );
-}
+});
 
 // ── Notes ───────────────────────────────────────────────────────────────────
 
@@ -432,17 +587,22 @@ function NotesPane({ d, c, onChange }: { d: Detail; c: PlayerClock; onChange: (n
     }
   };
   const remove = async (n: Note) => {
-    await api.del(`/api/notes/${n.id}`);
-    onChange(d.notes.filter((x) => x.id !== n.id));
+    try {
+      await api.del(`/api/notes/${n.id}`);
+      onChange(d.notes.filter((x) => x.id !== n.id));
+    } catch (e) {
+      toast((e as Error).message || "Couldn't delete the note", 'error');
+    }
   };
   return (
     <div className="flex h-full flex-col">
-      <div className="border-b border-separator p-4">
+      <div className={cn('border-b border-separator p-4', d.shared && 'hidden')}>
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key === 'Enter' && save()}
           placeholder={`Note at ${clock(c.t)}`}
+          aria-label="New note at the current time"
           rows={3}
           className="block w-full resize-none rounded-[12px] bg-fill px-3 py-2 text-[14px] text-label outline-none placeholder:text-tertiary focus:ring-4 focus:ring-brand-500/20"
         />
@@ -451,6 +611,7 @@ function NotesPane({ d, c, onChange }: { d: Detail; c: PlayerClock; onChange: (n
             <button
               key={t}
               onClick={() => setTags((x) => (x.includes(t) ? x.filter((y) => y !== t) : [...x, t]))}
+              aria-pressed={tags.includes(t)}
               className={cn('rounded-full px-2.5 py-0.5 text-[12px] font-medium transition-colors', tags.includes(t) ? 'bg-label text-white' : 'bg-fill text-secondary hover:text-label')}
             >
               {t}
@@ -478,34 +639,206 @@ function NotesPane({ d, c, onChange }: { d: Detail; c: PlayerClock; onChange: (n
                 {n.authorName && <span>{n.authorName}</span>}
               </div>
             </div>
-            <button onClick={() => remove(n)} className="self-start rounded-full p-1 text-tertiary opacity-0 transition-opacity hover:bg-black/5 group-hover:opacity-100" aria-label="Delete note">
+            <button onClick={() => remove(n)} hidden={d.shared} className="self-start rounded-full p-1 text-tertiary opacity-0 transition-opacity hover:bg-black/5 focus-visible:opacity-100 group-hover:opacity-100" aria-label={`Delete note at ${clock(n.t)}`}>
               <X className="size-3.5" strokeWidth={2} />
             </button>
           </div>
         ))}
-        {!d.notes.length && <div className="p-4 text-[13px] text-tertiary">No notes yet. Pause on a moment and write what you notice.</div>}
+        {!d.notes.length && <div className="p-4 text-[13px] text-tertiary">{d.shared ? 'No notes.' : 'No notes yet. Pause on a moment and write what you notice.'}</div>}
       </div>
     </div>
+  );
+}
+
+// ── Continue link (for the participant) ─────────────────────────────────────
+
+function ResumeLinkDialog({ open, onClose, d, onChange }: { open: boolean; onClose: () => void; d: Detail; onChange: (link: Detail['resumeLink']) => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const link = d.resumeLink ?? null;
+  const url = link ? `${window.location.origin}/s/${link.linkToken}?resume=${link.token}` : '';
+  const turnOn = async () => {
+    setBusy(true);
+    try {
+      onChange(await api.post<NonNullable<Detail['resumeLink']>>(`/api/sessions/${d.session.id}/resume-link`, {}));
+    } catch (e) {
+      toast((e as Error).message || "Couldn't create the link", 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const turnOff = async () => {
+    setBusy(true);
+    try {
+      await api.del(`/api/sessions/${d.session.id}/resume-link`);
+      onChange(null);
+      toast('Link turned off');
+    } catch (e) {
+      toast((e as Error).message || "Couldn't turn the link off", 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast('Link copied');
+    } catch {
+      toast('Select the link and copy it', 'error');
+    }
+  };
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Let this participant continue"
+      footer={
+        link ? (
+          <>
+            <Button variant="secondary" onClick={turnOff} loading={busy}>
+              Turn off link
+            </Button>
+            <Button onClick={copy}>Copy link</Button>
+          </>
+        ) : (
+          <>
+            <Button variant="secondary" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button onClick={turnOn} loading={busy}>
+              Create link
+            </Button>
+          </>
+        )
+      }
+    >
+      {link ? (
+        <div className="space-y-3">
+          <input
+            readOnly
+            value={url}
+            onFocus={(e) => e.currentTarget.select()}
+            aria-label="Continue link"
+            data-testid="resume-link-url"
+            className="block w-full rounded-[12px] bg-fill px-3 py-2 text-[14px] text-label outline-none focus:ring-4 focus:ring-brand-500/20"
+          />
+          <p className="text-[13px] leading-snug text-secondary">
+            Send this only to {d.session.participantCode}. Whoever opens it picks this session up at the step where it stopped, in any browser. It works until{' '}
+            {new Date(link.expiresAt).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}, or until the session ends or you turn it off.
+          </p>
+        </div>
+      ) : (
+        <p className="text-[14px] leading-snug text-secondary">
+          Create a personal link that lets this participant pick the session up where it stopped, on any device or browser. Completed steps and answers are kept and not repeated.
+        </p>
+      )}
+    </Modal>
+  );
+}
+
+// ── Share link ──────────────────────────────────────────────────────────────
+
+function ShareDialog({ open, onClose, d, onChange }: { open: boolean; onClose: () => void; d: Detail; onChange: (token: string | null) => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const url = d.shareToken ? `${window.location.origin}/share/${d.shareToken}` : '';
+  const turnOn = async () => {
+    setBusy(true);
+    try {
+      onChange((await api.post<{ token: string }>(`/api/sessions/${d.session.id}/share`, {})).token);
+    } catch (e) {
+      toast((e as Error).message || "Couldn't create the link", 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const turnOff = async () => {
+    setBusy(true);
+    try {
+      await api.del(`/api/sessions/${d.session.id}/share`);
+      onChange(null);
+      toast('Link turned off');
+    } catch (e) {
+      toast((e as Error).message || "Couldn't turn the link off", 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast('Link copied');
+    } catch {
+      toast('Select the link and copy it', 'error');
+    }
+  };
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Share this session"
+      footer={
+        d.shareToken ? (
+          <>
+            <Button variant="secondary" onClick={turnOff} loading={busy}>
+              Turn off link
+            </Button>
+            <Button onClick={copy}>Copy link</Button>
+          </>
+        ) : (
+          <>
+            <Button variant="secondary" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button onClick={turnOn} loading={busy}>
+              Create link
+            </Button>
+          </>
+        )
+      }
+    >
+      {d.shareToken ? (
+        <div className="space-y-3">
+          <input
+            readOnly
+            value={url}
+            onFocus={(e) => e.currentTarget.select()}
+            aria-label="Share link"
+            data-testid="share-url"
+            className="block w-full rounded-[12px] bg-fill px-3 py-2 text-[14px] text-label outline-none focus:ring-4 focus:ring-brand-500/20"
+          />
+          <p className="text-[13px] leading-snug text-secondary">
+            Anyone with this link can watch the recording, hear the audio and read the transcript, answers and notes of this one session, without signing in. They can't change anything, and they don't see the participant's personal details or any other session.
+          </p>
+        </div>
+      ) : (
+        <p className="text-[14px] leading-snug text-secondary">
+          Create a link that lets anyone watch this one session without signing in. It includes the recording, audio, transcript, answers and notes. You can turn it off at any time.
+        </p>
+      )}
+    </Modal>
   );
 }
 
 // ── Steps & tasks ───────────────────────────────────────────────────────────
 
 function StepsPanel({ d, c, onChanged }: { d: Detail; c: PlayerClock; onChanged: () => void }) {
+  const enters = useMemo(() => d.events.filter((e) => e.kind === 'step.enter' && e.stepId), [d.events]);
+  let currentStep: string | null = null;
+  for (const e of enters) {
+    if (e.t > c.t) break;
+    currentStep = e.stepId ?? null;
+  }
+  return <StepsBody d={d} currentStep={currentStep} seek={c.seek} onChanged={onChanged} />;
+}
+
+const StepsBody = memo(function StepsBody({ d, currentStep, seek, onChanged }: { d: Detail; currentStep: string | null; seek: (t: number) => void; onChanged: () => void }) {
   const toast = useToast();
   const enterT = useMemo(() => {
     const m = new Map<string, number>();
     for (const e of d.events) if ((e.kind === 'step.enter' || e.kind === 'task.start') && e.stepId && !m.has(e.stepId)) m.set(e.stepId, e.t);
     return m;
   }, [d.events]);
-  const currentStep = useMemo(() => {
-    let cur: string | null = null;
-    for (const e of d.events) {
-      if (e.t > c.t) break;
-      if (e.kind === 'step.enter' && e.stepId) cur = e.stepId;
-    }
-    return cur;
-  }, [d.events, c.t]);
   const override = async (stepId: string, outcome: TaskOutcome) => {
     try {
       await api.put(`/api/sessions/${d.session.id}/tasks/${stepId}`, { outcome });
@@ -520,7 +853,7 @@ function StepsPanel({ d, c, onChanged }: { d: Detail; c: PlayerClock; onChanged:
     <Panel>
       <div className="px-6 pb-2 pt-5">
         <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-label">Steps</h2>
-        <p className="mt-0.5 text-[13px] text-secondary">Click a step to jump there. Task outcomes can be corrected; your override is used in all results.</p>
+        <p className="mt-0.5 text-[13px] text-secondary">{d.shared ? 'Click a step to jump there.' : 'Click a step to jump there. Task outcomes can be corrected; your override is used in all results.'}</p>
       </div>
       <div className="px-3 pb-3">
         {d.steps.map((s, i) => {
@@ -531,14 +864,14 @@ function StepsPanel({ d, c, onChanged }: { d: Detail; c: PlayerClock; onChanged:
           return (
             <div key={s.id} className={cn('flex items-center gap-4 rounded-[12px] px-3 py-2.5 transition-colors', currentStep === s.id ? 'bg-brand-500/[0.07]' : 'hover:bg-black/[0.025]')}>
               <span className="w-5 text-right text-[12px] tabular-nums text-tertiary">{i + 1}</span>
-              <button className="min-w-0 flex-1 text-left disabled:cursor-default" disabled={t == null} onClick={() => t != null && c.seek(t)}>
+              <button className="min-w-0 flex-1 text-left disabled:cursor-default" disabled={t == null} onClick={() => t != null && seek(t)} aria-current={currentStep === s.id ? 'step' : undefined}>
                 <div className="truncate text-[14px] font-medium text-label">{s.title}</div>
                 <div className="truncate text-[12px] text-tertiary">
                   {stepKind(s)}
                   {t != null ? ` · ${clock(t)}` : ' · not reached'}
                   {r && ` · ${secs(r.durationMs)}`}
                   {seq != null && ` · SEQ ${seq}/7`}
-                  {r?.completionScore != null && ` · Score ${r.completionScore}`}
+                  {r?.completionScore != null && ` · Completion ${r.completionScore}/2`}
                   {r?.assistance && (r.assistance.general || r.assistance.direct) ? ` (${assistText(r.assistance)})` : ''}
                 </div>
               </button>
@@ -554,6 +887,7 @@ function StepsPanel({ d, c, onChanged }: { d: Detail; c: PlayerClock; onChanged:
                     <select
                       value={r?.outcome ?? ''}
                       onChange={(e) => override(s.id, e.target.value as TaskOutcome)}
+                      disabled={d.shared}
                       className="h-7 appearance-none rounded-full bg-fill pl-6 pr-3 text-[12px] font-medium text-label outline-none focus:ring-4 focus:ring-brand-500/20"
                       aria-label={`Outcome for ${s.title}`}
                     >
@@ -587,7 +921,7 @@ function StepsPanel({ d, c, onChanged }: { d: Detail; c: PlayerClock; onChanged:
       )}
     </Panel>
   );
-}
+});
 
 function assistText(a: { general: number; direct: number }) {
   const parts = [];
@@ -599,6 +933,85 @@ function assistText(a: { general: number; direct: number }) {
 function stepKind(s: Step) {
   return s.type === 'questionnaire' ? (s.instrument === 'custom' ? 'Questionnaire' : s.instrument.replace('_', '-')) : s.type.charAt(0).toUpperCase() + s.type.slice(1);
 }
+
+// ── Observed (hidden observation checklist) ─────────────────────────────────
+
+/** What matched, in words: "Clicked “Design”", "Said “too much”". */
+function hitText(h: ObservationHit): string {
+  const q = h.detail ? `“${h.detail}”` : '';
+  switch (h.rule) {
+    case 'click_matches':
+      return `Clicked ${q}`.trim();
+    case 'hover_matches':
+      return `Hovered over ${q}`.trim();
+    case 'said_matches':
+      return `Said ${q}`.trim();
+    case 'url_matches':
+      return `Opened ${h.detail}`.trim();
+    case 'element_visible':
+      return `On screen: ${h.detail}`;
+    case 'text_visible':
+      return `On screen: ${q}`;
+    case 'custom_event':
+      return `App event ${h.detail}`.trim();
+    default:
+      return h.detail;
+  }
+}
+
+const ObservedPanel = memo(function ObservedPanel({ d, seek }: { d: Detail; seek: (t: number) => void }) {
+  const items = d.observations ?? [];
+  if (!items.length) return null;
+  const seen = items.filter((o) => o.observed).length;
+  const organic = items.filter((o) => o.organic).length;
+  return (
+    <Panel>
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1 px-6 pb-2 pt-5" data-testid="observed-panel">
+        <div>
+          <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-label">Observed</h2>
+          <p className="mt-0.5 text-[13px] text-secondary">Your private checklist. The participant never saw it and the moderator was never told.</p>
+        </div>
+        <p className="text-[13px] text-secondary tabular-nums">
+          <span className="font-medium text-label">{seen}</span> of {items.length} observed{seen > 0 && organic < seen ? ` · ${organic} before any hint` : ''}
+        </p>
+      </div>
+      <ul className="px-3 pb-3">
+        {items.map((o) => (
+          <li key={o.id} className="flex items-start gap-3 rounded-[12px] px-3 py-2.5">
+            {o.observed ? (
+              <span className="mt-[3px] flex size-4 shrink-0 items-center justify-center rounded-full bg-sys-green text-white" aria-hidden>
+                <Check className="size-2.5" strokeWidth={3.5} />
+              </span>
+            ) : (
+              <span className="mt-[3px] flex size-4 shrink-0 items-center justify-center text-tertiary" aria-hidden>
+                <Minus className="size-3.5" strokeWidth={2} />
+              </span>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className={cn('text-[14px] font-medium', o.observed ? 'text-label' : 'text-secondary')} title={o.description}>
+                {o.label}
+                <span className="sr-only">{o.observed ? ': observed' : o.reached ? ': not observed' : ': not observed, its steps were not reached'}</span>
+              </div>
+              {o.hits.map((h) => (
+                <div key={h.stepId} className="mt-0.5 flex flex-wrap items-baseline gap-x-2 text-[12px] text-secondary">
+                  <button onClick={() => seek(Math.max(0, h.t - 1500))} className="tabular-nums text-brand-500 hover:underline" aria-label={`Jump to ${clock(h.t)}, ${o.label}`}>
+                    {clock(h.t)}
+                  </button>
+                  <span className="min-w-0 truncate">
+                    {h.stepTitle}
+                    {hitText(h) && <span className="text-tertiary"> · {hitText(h)}</span>}
+                  </span>
+                  {h.afterAssist && <span className="shrink-0 rounded-full bg-fill px-1.5 py-px text-[11px] text-secondary">after a hint</span>}
+                </div>
+              ))}
+              {!o.observed && <div className="mt-0.5 text-[12px] text-tertiary">{o.reached ? 'Not seen in this session' : 'The steps it is watched in were not reached'}</div>}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+});
 
 // ── Participant ─────────────────────────────────────────────────────────────
 
@@ -625,7 +1038,7 @@ function fmtDay(v: string | number | undefined): string {
   return isNaN(dt.getTime()) ? String(v) : dt.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
 }
 
-function ParticipantPanel({ d }: { d: Detail }) {
+const ParticipantPanel = memo(function ParticipantPanel({ d }: { d: Detail }) {
   const consent = d.session.consent;
   const info = d.session.participantInfo ?? null;
   const fields = d.participantFields?.length ? d.participantFields : (consent?.fields ?? []);
@@ -681,18 +1094,18 @@ function ParticipantPanel({ d }: { d: Detail }) {
             </InfoRow>
             <InfoRow label="Voice audio">{yesNo(consent.audio)}</InfoRow>
             <InfoRow label="Screen recording">{yesNo(consent.screen)}</InfoRow>
-            <InfoRow label="Eye tracking">{yesNo(consent.eyeTracking)}</InfoRow>
+            <InfoRow label="Eye tracking">{consent.eyeTracking && consent.eyeTrackingEffective === false ? 'Agreed, not used (no gaze recorded)' : yesNo(consent.eyeTracking)}</InfoRow>
             {consent.ageConfirmed && <InfoRow label="Confirmed 18 or older">Yes</InfoRow>}
           </div>
         </>
       )}
     </Panel>
   );
-}
+});
 
 // ── Answers ─────────────────────────────────────────────────────────────────
 
-function AnswersPanel({ d }: { d: Detail }) {
+const AnswersPanel = memo(function AnswersPanel({ d }: { d: Detail }) {
   const prompts = useMemo(() => {
     const m = new Map<string, { prompt: string; max?: number }>();
     // stepQuestions covers every kind, incl. interview questions (ids like "<step>_q1").
@@ -775,7 +1188,7 @@ function AnswersPanel({ d }: { d: Detail }) {
       </div>
     </Panel>
   );
-}
+});
 
 function Score({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (

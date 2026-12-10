@@ -22,7 +22,17 @@ export async function loadRuntimeConfig(): Promise<void> {
 export const apiIsCrossOrigin = () => Boolean(apiBase) && new URL(apiBase).origin !== window.location.origin;
 
 /** Absolute URL for an API path (`/api/...`); unchanged when the API is same-origin. */
-export const apiUrl = (path: string) => (apiBase && path.startsWith('/') && !/^\/\//.test(path) ? apiBase + path : path);
+export const apiUrl = (path: string) => {
+  const p = shareToken && path.startsWith('/api/sessions/') ? `${path}${path.includes('?') ? '&' : '?'}share=${encodeURIComponent(shareToken)}` : path;
+  return apiBase && p.startsWith('/') && !/^\/\//.test(p) ? apiBase + p : p;
+};
+
+// A view-only share link (/share/<token>) reads one session without signing in: the token rides on
+// that session's GET requests.
+let shareToken = '';
+export function setShareToken(token: string) {
+  shareToken = token;
+}
 
 function readToken(): string | null {
   try {

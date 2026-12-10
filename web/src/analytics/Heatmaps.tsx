@@ -12,6 +12,21 @@ import type { HeatmapData } from './types.ts';
 
 type Kind = 'click' | 'gaze' | 'mouse';
 
+const median = (sorted: number[]) => (sorted.length ? (sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2) : null);
+
+type RREvent = { type: number; timestamp: number; data?: { width?: number } };
+/** The stage's background needs a whole replay; keep the last one so changing page or task in the same session doesn't download it again. */
+let replayCache: { sessionId: string; events: Promise<RREvent[]> } | null = null;
+function loadReplay(sessionId: string): Promise<RREvent[]> {
+  if (replayCache?.sessionId === sessionId) return replayCache.events;
+  const events = api.get<RREvent[]>(`/api/sessions/${sessionId}/replay`);
+  replayCache = { sessionId, events };
+  events.catch(() => {
+    if (replayCache?.events === events) replayCache = null;
+  });
+  return events;
+}
+
 export default function Heatmaps() {
   const { studyId, base, includePreview } = useResults();
   const [stepId, setStepId] = useState<string>('');
@@ -24,21 +39,41 @@ export default function Heatmaps() {
   const [showDots, setShowDots] = useState(true);
   const [view, setView] = useState<'heat' | 'first'>('heat');
 
-  const q = useAsync(
-    () =>
-      api.get<HeatmapData>(
-        `/api/studies/${studyId}/heatmap?kind=${kind}${stepId ? `&stepId=${encodeURIComponent(stepId)}` : ''}${path ? `&path=${encodeURIComponent(path)}` : ''}${variantId ? `&variantId=${variantId}` : ''}${includePreview ? '&includePreview=1' : ''}`,
-      ),
-    [studyId, stepId, path, kind, variantId, includePreview],
-  );
-  const data = q.data;
-  // Default to the first task and its most-used page.
+  // Each response is tagged with the request it answers. Responses can arrive out of order when
+  // filters change quickly: only the one for the current selection is used (the previous one stays
+  // on screen, dimmed, until then).
+  const url = `/api/studies/${studyId}/heatmap?kind=${kind}${stepId ? `&stepId=${encodeURIComponent(stepId)}` : ''}${path ? `&path=${encodeURIComponent(path)}` : ''}${variantId ? `&variantId=${encodeURIComponent(variantId)}` : ''}${includePreview ? '&includePreview=1' : ''}`;
+  const raw = useAsync(() => api.get<HeatmapData>(url).then((d) => ({ d, url })), [url]);
+  const lastGood = useRef<{ url: string; d: HeatmapData } | undefined>(undefined);
+  if (raw.data?.url === url) lastGood.current = raw.data; // a late answer to an older request is ignored
+  const answered = lastGood.current?.url === url;
+  const data = lastGood.current?.d ?? raw.data?.d;
+  const stale = !answered;
+  const q = { data: answered ? lastGood.current!.d : undefined, loading: raw.loading || (!answered && !raw.error), error: answered ? undefined : raw.error };
+  // Default to the first task and its most-used page — once. After that "All steps" and "All pages"
+  // are choices the researcher can make (they used to snap straight back to the default).
+  const pickedStep = useRef(false);
+  const movingToFirstTask = useRef(false);
+  const pickedPathFor = useRef<string | null>(null);
   useEffect(() => {
-    if (data && !stepId && data.tasks[0]) setStepId(data.tasks[0].stepId);
-  }, [data, stepId]);
+    if (!q.data || pickedStep.current) return;
+    pickedStep.current = true;
+    if (!stepId && q.data.tasks[0]) {
+      movingToFirstTask.current = true;
+      setStepId(q.data.tasks[0].stepId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q.data]);
   useEffect(() => {
-    if (data && !path && data.paths[0] && stepId && data.stepId === stepId) setPath(data.paths[0].path);
-  }, [data, path, stepId]);
+    const d = q.data;
+    if (!d || !pickedStep.current || pickedPathFor.current === stepId) return; // q.data is always for the current step
+    if (movingToFirstTask.current) {
+      movingToFirstTask.current = false; // this response is for "All steps"; the first task's is on its way
+      if (!stepId) return;
+    }
+    pickedPathFor.current = stepId;
+    if (!path && d.paths[0]) setPath(d.paths[0].path);
+  }, [q.data, path, stepId]);
 
   if (!data && q.loading) return <FullPageSpinner />;
   if (!data) return <ResultsPage title="Heatmaps"><Empty title="Heatmaps couldn't load">{q.error?.message}</Empty></ResultsPage>;
@@ -65,6 +100,7 @@ export default function Heatmaps() {
           {path && !data.paths.some((p) => p.path === path) && <option value={path}>{path}</option>}
         </select>
         <Segmented
+          label="Data shown"
           options={[
             { value: 'click', label: 'Clicks' },
             { value: 'mouse', label: 'Pointer' },
@@ -74,13 +110,19 @@ export default function Heatmaps() {
           onChange={(k) => setKind(k as Kind)}
         />
         {data.variants.length > 1 && (
-          <Segmented options={[{ value: '', label: 'All variants' }, ...data.variants.map((v) => ({ value: v.id, label: v.name.split(/\s[—-]\s/)[0] }))]} value={variantId} onChange={setVariantId} />
+          <Segmented label="Variant" options={[{ value: '', label: 'All variants' }, ...data.variants.map((v) => ({ value: v.id, label: v.name.split(/\s[—-]\s/)[0] }))]} value={variantId} onChange={setVariantId} />
         )}
         <div className="ml-auto flex items-center gap-4">
           {q.loading && <Spinner className="size-4" />}
+          {q.error && !q.loading && (
+            <span className="text-[12px] text-sys-red" role="alert">
+              Couldn't update: {q.error.message}
+            </span>
+          )}
           {stepId && (
             <Segmented
               size="sm"
+              label="View"
               options={[
                 { value: 'heat', label: 'Density' },
                 { value: 'first', label: 'First click' },
@@ -93,20 +135,41 @@ export default function Heatmaps() {
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
-        <Panel className="overflow-hidden p-4">
+        <Panel className={cn('overflow-hidden p-4 transition-opacity', stale && 'opacity-60')}>
           {view === 'first' && stepId && <FirstClickPages data={data} onPick={setPath} />}
-          <HeatStage data={data} radius={radius} showDots={showDots && kind === 'click'} mode={view === 'first' && stepId ? 'first' : 'heat'} />
+          <HeatStage data={data} radius={radius} showDots={showDots && data.kind === 'click'} mode={view === 'first' && stepId ? 'first' : 'heat'} />
           <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 px-1 text-[12px] text-tertiary">
-            <span className="inline-flex items-center gap-2">
-              Fewer
-              <span className="h-1.5 w-24 rounded-full" style={{ background: 'linear-gradient(90deg, rgba(0,113,227,.12), #0071e3, #003a75)' }} />
-              More
-            </span>
-            <label className="inline-flex items-center gap-2">
-              Radius
-              <input type="range" min={10} max={120} value={radius} onChange={(e) => setRadius(Number(e.target.value))} className="w-24 accent-[#0071e3]" />
-            </label>
-            {kind === 'click' && <Switch checked={showDots} onChange={setShowDots} label="Individual clicks" />}
+            {view === 'first' && stepId ? (
+              <span className="inline-flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span className="inline-flex items-center gap-1.5">
+                  <Dot color={OUTCOME_META.success.color} /> Task succeeded
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Dot color={OUTCOME_META.failure.color} /> Did not succeed
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Dot color="#8e8e93" /> No result
+                </span>
+              </span>
+            ) : (
+              <>
+                <span className="inline-flex items-center gap-2" title="Colour is relative to the busiest spot in this view, not an absolute count">
+                  Fewer
+                  <span aria-hidden className="h-1.5 w-24 rounded-full" style={{ background: 'linear-gradient(90deg, rgba(61,151,255,.25), #0071e3, #003a75)' }} />
+                  More {data.kind === 'click' ? 'clicks' : 'time'} (relative)
+                </span>
+                <label className="inline-flex items-center gap-2">
+                  Radius
+                  <input type="range" min={10} max={120} value={radius} onChange={(e) => setRadius(Number(e.target.value))} className="w-24 accent-[#0071e3]" />
+                </label>
+                {kind === 'click' && <Switch checked={showDots} onChange={setShowDots} label="Individual clicks" />}
+                {kind === 'click' && showDots && data.points.some((p) => p.dead) && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Dot color="#ff3b30" /> Misclick
+                  </span>
+                )}
+              </>
+            )}
             <span className="ml-auto">
               {data.snapshot ? (
                 <>
@@ -134,9 +197,18 @@ function HeatStage({ data, radius, showDots, mode }: { data: HeatmapData; radius
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [w, setW] = useState(900);
+  const [dprTick, setDprTick] = useState(0);
+  // Redraw when the window moves to a display with another pixel density (or the page is zoomed).
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return;
+    const mq = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    const on = () => setDprTick((n) => n + 1);
+    mq.addEventListener?.('change', on);
+    return () => mq.removeEventListener?.('change', on);
+  }, [dprTick]);
   const [bgState, setBgState] = useState<'none' | 'loading' | 'ready' | 'failed'>('none');
-  const vw = data.viewport.w;
-  const vh = data.viewport.h;
+  const vw = Math.max(1, data.viewport.w);
+  const vh = Math.max(1, data.viewport.h);
   useEffect(() => {
     const el = outer.current;
     if (!el) return;
@@ -158,10 +230,11 @@ function HeatStage({ data, radius, showDots, mode }: { data: HeatmapData; radius
     let cancelled = false;
     let r: Replayer | null = null;
     setBgState('loading');
-    api
-      .get<{ type: number; timestamp: number; data?: { width?: number } }[]>(`/api/sessions/${snap.sessionId}/replay`)
+    loadReplay(snap.sessionId)
       .then((evs) => {
-        if (cancelled || !host.current || evs.length < 2) return setBgState('failed');
+        // A superseded request must not touch the state of the one that replaced it.
+        if (cancelled) return;
+        if (!host.current || evs.length < 2) return setBgState('failed');
         host.current.innerHTML = '';
         r = new Replayer(evs as never, { root: host.current, showWarning: false, mouseTail: false, triggerFocus: false });
         r.pause(Math.max(0, snap.timestamp - evs[0].timestamp));
@@ -169,10 +242,16 @@ function HeatStage({ data, radius, showDots, mode }: { data: HeatmapData; radius
         host.current.querySelectorAll<HTMLElement>('.replayer-mouse').forEach((m) => (m.style.display = 'none'));
         setBgState('ready');
       })
-      .catch(() => setBgState('failed'));
+      .catch(() => {
+        if (!cancelled) setBgState('failed');
+      });
     return () => {
       cancelled = true;
-      r?.destroy();
+      try {
+        r?.destroy();
+      } catch {
+        /* already torn down */
+      }
     };
   }, [snap?.sessionId, snap?.timestamp]);
 
@@ -183,9 +262,11 @@ function HeatStage({ data, radius, showDots, mode }: { data: HeatmapData; radius
     const dpr = window.devicePixelRatio || 1;
     const W = Math.round(w * dpr);
     const H = Math.round(h * dpr);
+    if (W < 1 || H < 1) return;
     cv.width = W;
     cv.height = H;
-    const ctx = cv.getContext('2d')!;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
     ctx.clearRect(0, 0, W, H);
     if (mode === 'first') {
       for (const f of data.firstClicks.filter((x) => !data.path || x.path === data.path)) {
@@ -210,22 +291,40 @@ function HeatStage({ data, radius, showDots, mode }: { data: HeatmapData; radius
     const CELL = 4;
     const gw = Math.ceil(W / CELL);
     const gh = Math.ceil(H / CELL);
-    const grid = new Float32Array(gw * gh);
+    // Bin the points, then blur with a separable Gaussian (two 1-D passes). Same result as stamping a
+    // 2-D kernel per point, but the cost no longer grows with points × radius² — pointer and gaze
+    // maps have hundreds of thousands of samples and used to freeze the page on every slider move.
+    const counts = new Float32Array(gw * gh);
+    for (const p of pts) {
+      if (!(p.nx >= 0 && p.nx <= 1 && p.ny >= 0 && p.ny <= 1)) continue; // also drops NaN
+      const cx = Math.min(gw - 1, Math.round((p.nx * W) / CELL));
+      const cy = Math.min(gh - 1, Math.round((p.ny * H) / CELL));
+      counts[cy * gw + cx] += 1;
+    }
     const sigma = Math.max(1.5, (radius * dpr * Math.max(0.6, scale)) / CELL / 2);
     const kr = Math.ceil(sigma * 3);
-    const kernel = new Float32Array((2 * kr + 1) ** 2);
-    for (let dy = -kr; dy <= kr; dy++) for (let dx = -kr; dx <= kr; dx++) kernel[(dy + kr) * (2 * kr + 1) + dx + kr] = Math.exp(-(dx * dx + dy * dy) / (2 * sigma * sigma));
-    for (const p of pts) {
-      const cx = Math.round((p.nx * W) / CELL);
-      const cy = Math.round((p.ny * H) / CELL);
-      for (let dy = -kr; dy <= kr; dy++) {
-        const y = cy + dy;
-        if (y < 0 || y >= gh) continue;
-        for (let dx = -kr; dx <= kr; dx++) {
-          const x = cx + dx;
-          if (x < 0 || x >= gw) continue;
-          grid[y * gw + x] += kernel[(dy + kr) * (2 * kr + 1) + dx + kr];
-        }
+    const kernel = new Float32Array(2 * kr + 1);
+    for (let d = -kr; d <= kr; d++) kernel[d + kr] = Math.exp(-(d * d) / (2 * sigma * sigma));
+    const tmp = new Float32Array(gw * gh);
+    for (let y = 0; y < gh; y++) {
+      const row = y * gw;
+      for (let x = 0; x < gw; x++) {
+        const c = counts[row + x];
+        if (!c) continue;
+        const lo = Math.max(0, x - kr);
+        const hi = Math.min(gw - 1, x + kr);
+        for (let xx = lo; xx <= hi; xx++) tmp[row + xx] += c * kernel[xx - x + kr];
+      }
+    }
+    const grid = new Float32Array(gw * gh);
+    for (let y = 0; y < gh; y++) {
+      const row = y * gw;
+      for (let x = 0; x < gw; x++) {
+        const c = tmp[row + x];
+        if (!c) continue;
+        const lo = Math.max(0, y - kr);
+        const hi = Math.min(gh - 1, y + kr);
+        for (let yy = lo; yy <= hi; yy++) grid[yy * gw + x] += c * kernel[yy - y + kr];
       }
     }
     let max = 0;
@@ -273,11 +372,18 @@ function HeatStage({ data, radius, showDots, mode }: { data: HeatmapData; radius
         ctx.stroke();
       }
     }
-  }, [data, w, h, radius, showDots, scale, mode]);
+  }, [data, w, h, radius, showDots, scale, mode, dprTick]);
+
+  const what = data.kind === 'click' ? 'clicks' : data.kind === 'gaze' ? 'gaze samples' : 'pointer samples';
+  const shownFirst = data.firstClicks.filter((x) => !data.path || x.path === data.path).length;
+  const alt =
+    mode === 'first'
+      ? `First clicks of ${shownFirst} ${shownFirst === 1 ? 'participant' : 'participants'} on ${data.path ?? 'all pages'}. The table beside this lists the targets.`
+      : `Density map of ${data.points.length.toLocaleString()} ${what} from ${data.sessions} ${data.sessions === 1 ? 'participant' : 'participants'} on ${data.path ?? 'all pages'}, drawn over a ${vw}×${vh} viewport.`;
 
   return (
-    <div ref={outer} className="relative w-full overflow-hidden rounded-[12px] bg-fill ring-1 ring-black/[0.06]" style={{ height: h }}>
-      <div className="absolute inset-0" style={{ opacity: bgState === 'ready' ? 0.92 : 0 }}>
+    <div ref={outer} className="relative w-full overflow-hidden rounded-[12px] bg-fill ring-1 ring-black/[0.06]" style={{ height: h }} role="img" aria-label={alt}>
+      <div className="absolute inset-0" aria-hidden style={{ opacity: bgState === 'ready' ? 0.92 : 0 }}>
         <div ref={host} className="pointer-events-none origin-top-left" style={{ width: vw, height: vh, transform: `scale(${scale})` }} />
       </div>
       {bgState !== 'ready' && (
@@ -320,7 +426,7 @@ function FirstClickPages({ data, onPick }: { data: HeatmapData; onPick: (p: stri
 function SidePanel({ data, kind, stepId }: { data: HeatmapData; kind: Kind; stepId: string }) {
   const dead = data.points.filter((p) => p.dead).length;
   const fcMs = data.firstClicks.map((f) => f.ms).filter((x): x is number => x != null).sort((a, b) => a - b);
-  const medFc = fcMs.length ? fcMs[Math.floor(fcMs.length / 2)] : null;
+  const medFc = median(fcMs);
   // Only meaningful when the task's click rule targets something people can click first.
   const onTarget = data.firstClicks.some((f) => f.onTarget) ? data.firstClicks.filter((f) => f.onTarget != null) : [];
   const correct = onTarget.filter((f) => f.onTarget).length;
@@ -340,12 +446,15 @@ function SidePanel({ data, kind, stepId }: { data: HeatmapData; kind: Kind; step
     <div className="space-y-6">
       <Panel className="p-5">
         <div className="grid grid-cols-2 gap-4">
-          {stat(kind === 'click' ? 'Clicks' : 'Samples', data.points.length.toLocaleString())}
-          {stat('Participants', String(data.sessions))}
-          {kind === 'click' && stat('Misclicks', data.points.length ? pct(dead / data.points.length) : '—', 'Clicks that changed nothing')}
-          {stepId && stat('Time to first click', secs(medFc), 'Median')}
+          {stat(data.kind === 'click' ? 'Clicks' : 'Samples', data.points.length.toLocaleString())}
+          {stat('Participants', String(data.sessions), `With ${data.kind === 'click' ? 'clicks' : 'samples'} here`)}
+          {data.kind === 'click' && stat('Misclicks', data.points.length ? pct(dead / data.points.length) : '—', data.points.length ? `${dead} of ${data.points.length} clicks changed nothing` : 'Clicks that changed nothing')}
+          {stepId && stat('Time to first click', secs(medFc), fcMs.length ? `Median of ${fcMs.length}, from task start` : 'Median')}
         </div>
-        {kind === 'gaze' && <p className="mt-4 text-[12px] leading-relaxed text-tertiary">Webcam gaze is accurate to roughly 100–200 px. Read it at the level of page regions, not individual words or buttons.</p>}
+        {data.kind !== 'click' && data.sessions > 1 && (
+          <p className="mt-4 text-[12px] leading-relaxed text-tertiary">Every sample counts once, so participants who stayed longer on this page weigh more.</p>
+        )}
+        {data.kind === 'gaze' && <p className="mt-4 text-[12px] leading-relaxed text-tertiary">Webcam gaze is accurate to roughly 100–200 px. Read it at the level of page regions, not individual words or buttons.</p>}
       </Panel>
       {stepId && (
         <Panel className="overflow-hidden">
@@ -359,7 +468,7 @@ function SidePanel({ data, kind, stepId }: { data: HeatmapData; kind: Kind; step
           </div>
           {onTarget.length > 0 && (
             <div className="grid grid-cols-2 gap-4 border-t border-separator px-5 py-3">
-              {stat('Correct first click', pct(correct / onTarget.length))}
+              {stat('Correct first click', pct(correct / onTarget.length), `${correct} of ${onTarget.length}`)}
               {stat('Success after correct', pct(succAfter((f) => f.onTarget === true)), `vs ${pct(succAfter((f) => f.onTarget === false))} otherwise`)}
             </div>
           )}
@@ -368,26 +477,20 @@ function SidePanel({ data, kind, stepId }: { data: HeatmapData; kind: Kind; step
               <div key={g.selector + g.target} className="flex items-center gap-3 border-b border-separator/70 px-5 py-2.5 last:border-0">
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[13px] font-medium text-label">
-                    {g.onTarget && <Dot color="#34c759" className="mr-1.5 align-middle" />}
                     {g.target}
+                    {g.onTarget && <span className="ml-2 rounded-full bg-fill px-1.5 py-px text-[11px] font-medium text-secondary">Target</span>}
                   </div>
                   <div className="truncate text-[11px] text-tertiary">{g.selector}</div>
                 </div>
                 <div className="text-right text-[12px] tabular-nums">
-                  <div className="font-medium text-label">{totalFc ? pct(g.count / totalFc) : '—'}</div>
-                  <div className="text-tertiary">{g.withOutcome ? `${pct(g.successes / g.withOutcome)} succeeded` : ''}</div>
+                  <div className="font-medium text-label">
+                    {totalFc ? pct(g.count / totalFc) : '—'} <span className="font-normal text-tertiary">({g.count})</span>
+                  </div>
+                  <div className="text-tertiary">{g.withOutcome ? `${g.successes} of ${g.withOutcome} succeeded` : ''}</div>
                 </div>
               </div>
             ))}
             {!data.firstClickTargets.length && <div className="px-5 py-4 text-[13px] text-tertiary">No clicks recorded for this task.</div>}
-          </div>
-          <div className="flex gap-4 border-t border-separator px-5 py-2.5 text-[11px] text-tertiary">
-            <span className="inline-flex items-center gap-1.5">
-              <Dot color={OUTCOME_META.success.color} /> Task succeeded
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Dot color={OUTCOME_META.failure.color} /> Did not succeed
-            </span>
           </div>
         </Panel>
       )}

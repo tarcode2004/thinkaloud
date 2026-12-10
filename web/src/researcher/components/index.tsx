@@ -1,10 +1,9 @@
-// Small researcher-only building blocks.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { marked } from 'marked';
-import QRCode from 'qrcode';
+// Small researcher-only building blocks. Markdown and QR live in ./rich.tsx so their libraries
+// (marked, qrcode) are only downloaded by the pages that use them.
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { GripVertical, Plus, Trash2 } from 'lucide-react';
 import type { StudyStatus } from '@thinkaloud/shared';
-import { cn, Input } from '../../ui/index.tsx';
+import { Button, cn, Input, Modal } from '../../ui/index.tsx';
 import { STATUS_META } from '../lib.ts';
 
 export function Logo({ className, mark = false }: { className?: string; mark?: boolean }) {
@@ -31,25 +30,46 @@ export function StatusBadge({ status, className }: { status: StudyStatus; classN
 }
 
 /** Click-to-edit text. Commits on blur / Enter, reverts on Escape. */
-export function InlineEdit({ value, onSave, className, placeholder, inputClassName }: { value: string; onSave: (v: string) => void; className?: string; placeholder?: string; inputClassName?: string }) {
+export function InlineEdit({ value, onSave, className, placeholder, inputClassName, label = 'Name', maxLength = 200 }: { value: string; onSave: (v: string) => void; className?: string; placeholder?: string; inputClassName?: string; label?: string; maxLength?: number }) {
   const [editing, setEditing] = useState(false);
   const [v, setV] = useState(value);
+  // Escape must not commit, even when the browser fires blur as the input is removed.
+  const cancelled = useRef(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
   useEffect(() => setV(value), [value]);
+  useEffect(() => {
+    // Keyboard users land back on the name they just edited instead of at the top of the page.
+    if (!editing && refocus.current) {
+      refocus.current = false;
+      trigger.current?.focus();
+    }
+  }, [editing]);
   if (editing)
     return (
       <input
         autoFocus
         value={v}
+        maxLength={maxLength}
+        aria-label={label}
+        onFocus={(e) => e.currentTarget.select()}
         onChange={(e) => setV(e.target.value)}
         onBlur={() => {
           setEditing(false);
+          if (cancelled.current) return;
           const t = v.trim();
           if (t && t !== value) onSave(t);
           else setV(value);
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Enter') {
+            refocus.current = true;
+            e.currentTarget.blur();
+          }
           if (e.key === 'Escape') {
+            e.stopPropagation();
+            cancelled.current = true;
+            refocus.current = true;
             setV(value);
             setEditing(false);
           }
@@ -58,14 +78,15 @@ export function InlineEdit({ value, onSave, className, placeholder, inputClassNa
       />
     );
   return (
-    <button type="button" title="Click to rename" onClick={() => setEditing(true)} className={cn('truncate rounded-[8px] px-1.5 text-left transition hover:bg-black/[0.05]', className)}>
+    <button ref={trigger} type="button" title="Click to rename" aria-label={`${label}: ${value || placeholder || 'empty'}. Click to rename`} onClick={() => { cancelled.current = false; setEditing(true); }} className={cn('truncate rounded-[8px] px-1.5 text-left transition hover:bg-black/[0.05]', className)}>
       {value || <span className="text-tertiary">{placeholder}</span>}
     </button>
   );
 }
 
 /** Editable ordered list of strings (probes, goals, questions, rules). */
-export function StringListEditor({ items, onChange, placeholder, addLabel = 'Add', multiline = false, numbered = false }: { items: string[]; onChange: (v: string[]) => void; placeholder?: string; addLabel?: string; multiline?: boolean; numbered?: boolean }) {
+export function StringListEditor({ items, onChange, placeholder, addLabel = 'Add', multiline = false, numbered = false, max, itemLabel = 'Item', maxLength = 2000 }: { items: string[]; onChange: (v: string[]) => void; placeholder?: string; addLabel?: string; multiline?: boolean; numbered?: boolean; /** Server-side cap on the list length: "Add" disappears when it is reached. */ max?: number; /** Accessible name of each row: "<itemLabel> 2". */ itemLabel?: string; maxLength?: number }) {
+  const full = max != null && items.length >= max;
   const refs = useRef<(HTMLInputElement | HTMLTextAreaElement | null)[]>([]);
   const [focusIdx, setFocusIdx] = useState<number | null>(null);
   useEffect(() => {
@@ -104,6 +125,8 @@ export function StringListEditor({ items, onChange, placeholder, addLabel = 'Add
               }}
               rows={2}
               value={it}
+              maxLength={maxLength}
+              aria-label={`${itemLabel} ${i + 1}`}
               placeholder={placeholder}
               onChange={(e) => onChange(items.map((x, j) => (j === i ? e.target.value : x)))}
               className="block w-full resize-y rounded-[10px] border border-black/10 bg-white px-3 py-2 text-[14px] placeholder:text-tertiary focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/15"
@@ -114,11 +137,14 @@ export function StringListEditor({ items, onChange, placeholder, addLabel = 'Add
                 refs.current[i] = el;
               }}
               value={it}
+              maxLength={maxLength}
+              aria-label={`${itemLabel} ${i + 1}`}
               placeholder={placeholder}
               onChange={(e) => onChange(items.map((x, j) => (j === i ? e.target.value : x)))}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
+                  if (full) return;
                   const next = [...items];
                   next.splice(i + 1, 0, '');
                   onChange(next);
@@ -132,36 +158,27 @@ export function StringListEditor({ items, onChange, placeholder, addLabel = 'Add
               }}
             />
           )}
-          <button type="button" onClick={() => onChange(items.filter((_, j) => j !== i))} className="mt-1.5 rounded-full p-1.5 text-tertiary opacity-0 transition hover:bg-sys-red/10 hover:text-sys-red group-hover:opacity-100 focus:opacity-100" aria-label="Remove">
+          <button type="button" onClick={() => onChange(items.filter((_, j) => j !== i))} className="mt-1.5 rounded-full p-1.5 text-tertiary opacity-0 transition hover:bg-sys-red/10 hover:text-sys-red group-hover:opacity-100 focus:opacity-100" aria-label={`Remove ${itemLabel.toLowerCase()} ${i + 1}`}>
             <Trash2 className="size-4" strokeWidth={1.75} />
           </button>
         </div>
       ))}
-      <button
-        type="button"
-        onClick={() => {
-          onChange([...items, '']);
-          setFocusIdx(items.length);
-        }}
-        className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[14px] text-brand-500 hover:bg-brand-500/[0.08]"
-      >
-        <Plus className="size-4" strokeWidth={1.75} /> {addLabel}
-      </button>
+      {full ? (
+        <p className="px-2 py-1 text-[12px] text-tertiary">Up to {max} here.</p>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            onChange([...items, '']);
+            setFocusIdx(items.length);
+          }}
+          className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[14px] text-brand-500 hover:bg-brand-500/[0.08]"
+        >
+          <Plus className="size-4" strokeWidth={1.75} /> {addLabel}
+        </button>
+      )}
     </div>
   );
-}
-
-export function Markdown({ text, className }: { text: string; className?: string }) {
-  const html = marked.parse(text || '', { async: false }) as string;
-  return <div className={cn('prose-ta text-[14px] text-label', className)} dangerouslySetInnerHTML={{ __html: html }} />;
-}
-
-export function QR({ value, size = 180, className }: { value: string; size?: number; className?: string }) {
-  const [src, setSrc] = useState<string>('');
-  useEffect(() => {
-    QRCode.toDataURL(value, { width: size * 2, margin: 1, color: { dark: '#0f172a', light: '#ffffff' } }).then(setSrc, () => setSrc(''));
-  }, [value, size]);
-  return src ? <img src={src} width={size} height={size} alt="QR code" className={className} /> : <div style={{ width: size, height: size }} className="animate-pulse rounded bg-fill" />;
 }
 
 export function Segmented<T extends string>({ value, onChange, options, className, size = 'md' }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode; hint?: string }[]; className?: string; size?: 'sm' | 'md' }) {
@@ -172,6 +189,7 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
           key={o.value}
           type="button"
           title={o.hint}
+          aria-pressed={value === o.value}
           onClick={() => onChange(o.value)}
           className={cn(
             'rounded-[7px] font-medium transition-all duration-200 ease-apple',
@@ -235,7 +253,16 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
   );
 }
 
-export function NumberInput({ value, onChange, min, max, step, suffix, placeholder, className }: { value: number | undefined; onChange: (v: number | undefined) => void; min?: number; max?: number; step?: number; suffix?: string; placeholder?: string; className?: string }) {
+export function NumberInput({ value, onChange, min, max, step, suffix, placeholder, className, integer, ...aria }: { value: number | undefined; onChange: (v: number | undefined) => void; min?: number; max?: number; step?: number; suffix?: string; placeholder?: string; className?: string; /** Round to a whole number when the field loses focus. */ integer?: boolean; 'aria-label'?: string }) {
+  // Typing is never interrupted; the value is brought into [min, max] when the field loses focus,
+  // so what is shown always matches what the server will accept.
+  const settle = () => {
+    if (value == null) return;
+    let n = integer ? Math.round(value) : value;
+    if (min != null && n < min) n = min;
+    if (max != null && n > max) n = max;
+    if (n !== value) onChange(n);
+  };
   return (
     <div className={cn('relative', className)}>
       <Input
@@ -245,6 +272,9 @@ export function NumberInput({ value, onChange, min, max, step, suffix, placehold
         max={max}
         step={step}
         placeholder={placeholder}
+        inputMode={integer ? 'numeric' : 'decimal'}
+        onBlur={settle}
+        {...aria}
         onChange={(e) => {
           const s = e.target.value;
           if (s === '') return onChange(undefined);
@@ -262,24 +292,46 @@ export function NumberInput({ value, onChange, min, max, step, suffix, placehold
 export function Menu({ trigger, children, align = 'left', className }: { trigger: (p: { open: boolean; toggle: () => void }) => ReactNode; children: (close: () => void) => ReactNode; align?: 'left' | 'right'; className?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      // Hand focus back to the trigger so keyboard users keep their place.
+      if (ref.current?.contains(document.activeElement)) ref.current.querySelector<HTMLElement>('button, [href]')?.focus();
+    };
+    // Tabbing out of the menu closes it (it would otherwise stay open over the page).
+    const onFocusIn = (e: FocusEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
+    document.addEventListener('focusin', onFocusIn);
     return () => {
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
+      document.removeEventListener('focusin', onFocusIn);
     };
   }, [open]);
+  // ↑/↓/Home/End move between items; ↓ on the trigger steps into the menu.
+  const onArrow = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!open || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    const items = Array.from(panel.current?.querySelectorAll<HTMLElement>('button:not(:disabled), [href]') ?? []);
+    if (!items.length) return;
+    e.preventDefault();
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : e.key === 'ArrowDown' ? (at + 1) % items.length : at <= 0 ? items.length - 1 : at - 1;
+    items[next].focus();
+  };
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative" onKeyDown={onArrow}>
       {trigger({ open, toggle: () => setOpen((o) => !o) })}
       {open && (
-        <div className={cn('absolute z-40 mt-1.5 min-w-56 rounded-[14px] border border-black/[0.06] bg-white p-1 shadow-[0_12px_40px_rgba(0,0,0,.14)] backdrop-blur-xl animate-[ta-sheet_.2s_cubic-bezier(0.32,0.72,0,1)]', align === 'right' ? 'right-0' : 'left-0', className)}>
+        <div ref={panel} className={cn('absolute z-40 mt-1.5 min-w-56 rounded-[14px] border border-black/[0.06] bg-white p-1 shadow-[0_12px_40px_rgba(0,0,0,.14)] animate-[ta-sheet_.2s_cubic-bezier(0.32,0.72,0,1)]', align === 'right' ? 'right-0' : 'left-0', className)}>
           {children(() => setOpen(false))}
         </div>
       )}
@@ -356,5 +408,49 @@ export function FieldGroup({ label, hint, children, className }: { label?: React
       {children}
       {hint && <div className="mt-1 block text-xs text-tertiary">{hint}</div>}
     </div>
+  );
+}
+
+/**
+ * Confirmation for destructive actions (replaces window.confirm). The confirm button shows progress
+ * and the dialog stays open if `onConfirm` rejects, so a failed delete is never silently dismissed.
+ */
+export function ConfirmDialog({ open, onClose, onConfirm, title, children, confirmLabel = 'Delete', danger = true }: { open: boolean; onClose: () => void; onConfirm: () => void | Promise<unknown>; title: ReactNode; children?: ReactNode; confirmLabel?: string; danger?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // The safe choice takes focus, so Enter on a stray keypress never deletes.
+    if (open) cancel.current?.focus();
+    else setBusy(false);
+  }, [open]);
+  return (
+    <Modal
+      open={open}
+      onClose={() => !busy && onClose()}
+      title={title}
+      width="max-w-md"
+      footer={
+        <>
+          <Button ref={cancel} variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button
+            variant={danger ? 'danger' : 'primary'}
+            loading={busy}
+            data-testid="confirm-action"
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onConfirm();
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      <div className="text-[15px] leading-relaxed text-secondary">{children}</div>
+    </Modal>
   );
 }

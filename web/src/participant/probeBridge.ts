@@ -34,6 +34,7 @@ export class ProbeBridge {
   private qid = 0;
   private handlers: ProbeHandlers;
   private configMsg: HostToProbe | null = null;
+  private watchMsg: HostToProbe | null = null;
 
   constructor(handlers: ProbeHandlers) {
     this.handlers = handlers;
@@ -52,6 +53,15 @@ export class ProbeBridge {
     if (this.connected) this.post(this.configMsg);
   }
 
+  /**
+   * CSS selectors the probe should tag click / hover events with (observation checklist). Re-sent on
+   * every hello, like the config. Probes that do not know the message ignore it.
+   */
+  setWatch(selectors: Extract<HostToProbe, { type: 'watch' }>['selectors']) {
+    this.watchMsg = selectors.length ? { source: 'thinkaloud-host', type: 'watch', selectors } : null;
+    if (this.connected && this.watchMsg) this.post(this.watchMsg);
+  }
+
   private onMessage = (e: MessageEvent) => {
     if (!this.iframe || e.source !== this.iframe.contentWindow) return;
     const d = e.data as ProbeToHost;
@@ -62,6 +72,7 @@ export class ProbeBridge {
         this.lastHeartbeat = Date.now();
         this.lastPath = d.path;
         if (this.configMsg) this.post(this.configMsg);
+        if (this.watchMsg) this.post(this.watchMsg);
         this.handlers.onHello?.(d.path, d.title);
         break;
       case 'heartbeat':
@@ -101,6 +112,11 @@ export class ProbeBridge {
 
   navigate(path: string) {
     this.post({ source: 'thinkaloud-host', type: 'navigate', path });
+  }
+
+  /** Ask the page to take keyboard focus (probes that do not know the message ignore it). */
+  focus() {
+    this.post({ source: 'thinkaloud-host', type: 'focus' });
   }
 
   pause() {

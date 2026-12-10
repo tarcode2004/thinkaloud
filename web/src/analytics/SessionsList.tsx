@@ -18,6 +18,8 @@ const STATUS: Record<string, { label: string; color: string }> = {
   created: { label: 'Created', color: '#c7c7cc' },
   withdrawn: { label: 'Withdrawn', color: '#8e8e93' },
 };
+/** A completed session the participant ended before its last step ("Finish early": the data is kept). */
+const FINISHED_EARLY = { label: 'Finished early', color: '#30b0c7' };
 
 type Sort = 'recent' | 'duration' | 'sus' | 'tasks';
 
@@ -50,12 +52,24 @@ export default function SessionsList() {
   const all = data?.sessions ?? [];
   const fields = data?.participantFields ?? [];
   const showInfo = fields.length > 0;
+  // Variant colours follow the study's variant order (creation order), the same as Overview and its
+  // charts — sorting by name here could give a variant a different colour on this page.
+  const study = useAsync(() => api.get<{ variants: { id: string }[] }>(`/api/studies/${studyId}`), [studyId]);
+  const variantOrder = useMemo(() => (study.data?.variants ?? []).map((v) => v.id), [study.data]);
   const variants = useMemo(() => {
     const m = new Map<string, string>();
     for (const s of all) m.set(s.variantId, s.variantName);
-    return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]));
-  }, [all]);
-  const variantIndex = (id: string) => variants.findIndex(([v]) => v === id);
+    const rank = (id: string) => {
+      const i = variantOrder.indexOf(id);
+      return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+    };
+    return [...m.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[1].localeCompare(b[1]));
+  }, [all, variantOrder]);
+  const variantIndex = (id: string) => {
+    const i = variantOrder.indexOf(id);
+    return i >= 0 ? i : Math.max(0, variants.findIndex(([v]) => v === id));
+  };
+  const thisYear = new Date().getFullYear();
 
   const rows = useMemo(() => {
     let r = all.filter((s) => includePreview || !s.preview);
@@ -97,6 +111,7 @@ export default function SessionsList() {
           <div className="mb-5 flex flex-wrap items-center gap-3">
             {variants.length > 1 && (
               <Segmented
+                label="Variant"
                 options={[{ value: 'all', label: 'All variants' }, ...variants.map(([id, name]) => ({ value: id, label: name.split(/\s[—-]\s/)[0] }))]}
                 value={variant}
                 onChange={setVariant}
@@ -130,6 +145,8 @@ export default function SessionsList() {
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 placeholder={showInfo ? 'Participant, name or Prolific ID' : 'Participant or Prolific ID'}
+                aria-label="Search sessions"
+                type="search"
                 className="h-8 w-60 rounded-full bg-fill pl-8 pr-3 text-[13px] text-label outline-none placeholder:text-tertiary focus:ring-4 focus:ring-brand-500/20"
               />
             </label>
@@ -139,24 +156,26 @@ export default function SessionsList() {
           </div>
           <Panel className="overflow-x-auto">
             <table className={cn('w-full border-collapse text-[13px]', showInfo ? 'min-w-[1100px]' : 'min-w-[960px]')}>
+              <caption className="sr-only">Sessions. Press Enter on a row to open it.</caption>
               <thead>
                 <tr className="border-b border-separator">
-                  <th className={cn(head, 'pl-6')}>Participant</th>
-                  {showInfo && <th className={head}>Participant info</th>}
-                  <th className={head}>Variant</th>
-                  <th className={head}>Status</th>
-                  <th className={head}>Date</th>
-                  <th className={cn(head, 'text-right')}>Duration</th>
-                  <th className={head}>Tasks</th>
-                  <th className={cn(head, 'text-right')}>SUS</th>
-                  <th className={cn(head, 'text-right')} title="Rage clicks · misclicks · errors">Friction</th>
-                  <th className={cn(head, 'pr-6 text-right')}>Media</th>
+                  <th scope="col" className={cn(head, 'pl-6')}>Participant</th>
+                  {showInfo && <th scope="col" className={head}>Participant info</th>}
+                  <th scope="col" className={head}>Variant</th>
+                  <th scope="col" className={head}>Status</th>
+                  <th scope="col" className={head}>Date</th>
+                  <th scope="col" className={cn(head, 'text-right')}>Duration</th>
+                  <th scope="col" className={head}>Tasks</th>
+                  <th scope="col" className={cn(head, 'text-right')}>SUS</th>
+                  <th scope="col" className={cn(head, 'text-right')} title="Rage clicks · misclicks · errors">Friction</th>
+                  <th scope="col" className={cn(head, 'pr-6 text-right')}>Media</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((s) => {
-                  const st = STATUS[s.effectiveStatus] ?? STATUS.created;
+                  const st = s.effectiveStatus === 'completed' && s.endedEarly ? FINISHED_EARLY : (STATUS[s.effectiveStatus] ?? STATUS.created);
                   const info = showInfo ? infoSummary(s, fields) : null;
+                  const when = new Date(s.startedAt ?? s.createdAt);
                   return (
                     <tr
                       key={s.id}
@@ -200,15 +219,16 @@ export default function SessionsList() {
                           {s.stale && <span className="text-tertiary">(idle)</span>}
                         </span>
                       </td>
-                      <td className="px-3 py-3 tabular-nums text-secondary">
-                        {new Date(s.startedAt ?? s.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}{' '}
-                        <span className="text-tertiary">{new Date(s.startedAt ?? s.createdAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
+                      <td className="whitespace-nowrap px-3 py-3 tabular-nums text-secondary" title={`${when.toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'long' })} (your time zone)`}>
+                        {/* Sessions from another year say so: "Mar 3" alone is ambiguous in a long-running study. */}
+                        {when.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(when.getFullYear() === thisYear ? {} : { year: 'numeric' }) })}{' '}
+                        <span className="text-tertiary">{when.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums text-label">{secs(s.durationMs)}</td>
                       <td className="px-3 py-3">
                         <span className="inline-flex items-center gap-2.5">
                           <OutcomeDots outcomes={s.outcomes} total={s.tasksTotal} />
-                          <span className="tabular-nums text-secondary">
+                          <span className="tabular-nums text-secondary" title={`${s.tasksSucceeded} of ${s.tasksTotal} tasks succeeded`}>
                             {s.tasksSucceeded}/{s.tasksTotal}
                           </span>
                         </span>
@@ -216,20 +236,25 @@ export default function SessionsList() {
                       <td className="px-3 py-3 text-right tabular-nums" title={s.sus != null ? susGrade(s.sus).adjective : undefined}>
                         {s.sus != null ? <span className="text-label">{s.sus.toFixed(1)}</span> : <span className="text-tertiary">—</span>}
                       </td>
-                      <td className="px-3 py-3 text-right tabular-nums text-secondary">
-                        <span className={s.rageClicks ? 'text-label' : 'text-tertiary'}>{s.rageClicks}</span>
-                        <span className="text-tertiary"> · </span>
-                        <span className={s.deadClicks ? 'text-label' : 'text-tertiary'}>{s.deadClicks}</span>
-                        <span className="text-tertiary"> · </span>
-                        <span className={s.errors ? 'text-label' : 'text-tertiary'}>{s.errors}</span>
+                      <td className="px-3 py-3 text-right tabular-nums text-secondary" title={`${s.rageClicks} rage clicks · ${s.deadClicks} misclicks · ${s.errors} errors`}>
+                        <span className="sr-only">
+                          {s.rageClicks} rage clicks, {s.deadClicks} misclicks, {s.errors} errors
+                        </span>
+                        <span aria-hidden className={s.rageClicks ? 'text-label' : 'text-tertiary'}>{s.rageClicks}</span>
+                        <span aria-hidden className="text-tertiary"> · </span>
+                        <span aria-hidden className={s.deadClicks ? 'text-label' : 'text-tertiary'}>{s.deadClicks}</span>
+                        <span aria-hidden className="text-tertiary"> · </span>
+                        <span aria-hidden className={s.errors ? 'text-label' : 'text-tertiary'}>{s.errors}</span>
                       </td>
                       <td className="py-3 pl-3 pr-6">
                         <span className="flex justify-end gap-2 text-tertiary">
                           <span title={s.hasReplay ? 'Screen recording' : 'No screen recording'}>
-                            <MonitorPlay className={cn('size-4', s.hasReplay ? 'text-secondary' : 'opacity-30')} strokeWidth={1.75} />
+                            <MonitorPlay aria-hidden className={cn('size-4', s.hasReplay ? 'text-secondary' : 'opacity-30')} strokeWidth={1.75} />
+                            <span className="sr-only">{s.hasReplay ? 'Screen recording' : 'No screen recording'}</span>
                           </span>
                           <span title={s.hasAudio ? 'Audio' : 'No audio'}>
-                            <AudioLines className={cn('size-4', s.hasAudio ? 'text-secondary' : 'opacity-30')} strokeWidth={1.75} />
+                            <AudioLines aria-hidden className={cn('size-4', s.hasAudio ? 'text-secondary' : 'opacity-30')} strokeWidth={1.75} />
+                            <span className="sr-only">{s.hasAudio ? 'Audio' : 'No audio'}</span>
                           </span>
                         </span>
                       </td>

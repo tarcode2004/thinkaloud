@@ -45,7 +45,7 @@ export function FieldsEditor({ fields, onChange }: { fields: ParticipantField[];
             }
             description={BUILTIN_DETAIL[f.builtin!]}
           >
-            <div className="flex items-center gap-3" data-testid={`builtin-${f.id}`}>
+            <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1.5" data-testid={`builtin-${f.id}`}>
               {f.enabled && f.builtin === 'age' && (
                 <Segmented
                   size="sm"
@@ -146,7 +146,7 @@ function CustomFieldForm({ f, onChange, onDelete }: { f: ParticipantField; onCha
       {select && (
         <div>
           <div className="mb-1.5 text-[13px] font-medium text-secondary">Options</div>
-          <StringListEditor items={f.options ?? []} onChange={(options) => onChange({ options })} placeholder="Option" addLabel="Add option" />
+          <StringListEditor itemLabel="Option" maxLength={200} items={f.options ?? []} onChange={(options) => onChange({ options })} placeholder="Option" addLabel="Add option" />
           <label className="mt-3 flex items-center justify-between gap-4 text-[14px]">
             <span>
               Let people describe in their own words
