@@ -10,14 +10,14 @@ Billing is **off unless `STRIPE_SECRET_KEY` is set**. A self-hosted install with
 |---|---|
 | **Plan** | One Stripe subscription per researcher with two prices: a licensed monthly price (quantity 1) and a metered price attached to a Billing Meter. |
 | **Included minutes** | The metered price uses graduated tiers: the first *N* minutes each period cost 0 and later minutes cost the overage rate. ThinkAloud reports every minute, and Stripe works out the bill. |
-| **Voice minute** | Counted from the first realtime-token mint (the moderator connecting) until the session completes, is abandoned or is withdrawn. It is rounded up to a whole minute per session, with a minimum of 1 and a cap of `BILLING_MAX_SESSION_MINUTES`. |
+| **Voice minute** | Counted from the first realtime-token mint (the moderator connecting) until the session completes, is abandoned or is withdrawn. It is rounded up to a whole minute per recorded stretch (normally one per session), with a minimum of 1 and a cap of `BILLING_MAX_SESSION_MINUTES`. |
 | **Free** | The owner's previews, sessions that never connected voice, and minutes used during the free trial. |
 | **Abandoned sessions** | A session that used voice but stopped reporting activity for `BILLING_ABANDON_AFTER_MINUTES` is billed up to its last activity (server clock). A background sweep does this. |
-| **Recording** | One `usage_events` row per session (`UNIQUE(session_id, kind)`), so recording is idempotent. |
+| **Recording** | One `usage_events` row per voice stretch (`UNIQUE(session_id, kind, segment)`), so recording is idempotent. A session normally has one stretch; a participant who comes back after the idle sweep billed the first one opens a second, billed from that moment (the idle gap is free). |
 | **Reporting** | A background worker sends unreported rows as [Meter Events](https://docs.stripe.com/billing/subscriptions/usage-based/recording-usage-api). The usage event id is both the meter event `identifier` and the request idempotency key. Failures retry with exponential backoff (30 s, doubling, capped at 1 h). |
 | **Enforcement** | Without an active or trialing plan, a researcher can still sign up, build studies and preview them, but can't go live, and participant links show "This study isn't accepting participants right now." Participants never see billing details. |
 | **Payment failure** | `past_due` keeps working for `BILLING_GRACE_DAYS` (default 3), then sessions are blocked until an invoice is paid. |
-| **Spending limit** | A researcher can set a monthly limit (plan price + extra minutes). Once the period's estimate reaches it, new sessions are blocked. Sessions already in progress, and their reconnects, are never cut off. |
+| **Spending limit** | A researcher can set a monthly limit (plan price + extra minutes). Once the period's estimate reaches it, new sessions are blocked. Sessions already in progress, and their reconnects, are never cut off. A participant who returns after the idle sweep needs the plan to allow sessions again before voice restarts; otherwise the session continues on screen. |
 | **Trial** | Offered once per account: `trialDays`, and optionally `trialMinutes`, whichever runs out first. When the trial minutes are used up, the researcher can start the paid plan early from the Billing page. |
 
 ## Plans (owner decision)

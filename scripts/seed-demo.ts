@@ -761,6 +761,12 @@ function simulate(variant: 'A' | 'B', protocol: Protocol, sim: Sim, abandonAt?: 
 // ── Main ────────────────────────────────────────────────────────────────────
 function main() {
   const now = Date.now();
+  // The demo login is public knowledge (README). Never plant it in a data dir that backs a public
+  // deployment (docs/DEPLOY.md: the tunnel sync keeps its state in <DATA_DIR>/deploy).
+  if (fs.existsSync(path.join(paths.root, 'deploy', 'runtime.env')) && !process.argv.includes('--force')) {
+    console.error(`Refusing to seed ${paths.root}: it belongs to a deployed server, and the demo account has a well-known password.\nUse another DATA_DIR (e.g. DATA_DIR=./data-demo npm run seed), or pass --force if you really mean it.`);
+    process.exit(1);
+  }
   let user = db.prepare('SELECT * FROM users WHERE email = ?').get(EMAIL) as { id: string } | undefined;
   if (!user) {
     const id = newId('usr');

@@ -14,4 +14,8 @@ RUN npm run build
 ENV NODE_ENV=production DATA_DIR=/data PORT=4000 APP_HOST_PORT=4001
 VOLUME /data
 EXPOSE 4000 4001
-CMD ["npm", "start"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||4000)+'/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+# Same entry point as deploy/systemd/thinkaloud.service, rather than `npm start`: no npm and no
+# shell between Docker and the server, so `docker stop` delivers SIGTERM to it directly.
+CMD ["node", "node_modules/tsx/dist/cli.mjs", "server/src/index.ts"]

@@ -111,6 +111,8 @@ A DOM replay synced to audio, transcript, gaze and a timeline of task, error and
 
 ## Quick start
 
+Requirements: Node.js 22.13 or newer (the server uses the built-in `node:sqlite`) and Docker for building uploaded apps (or `BUILD_MODE=local` for apps you trust).
+
 ```bash
 git clone https://github.com/tarcode2004/thinkaloud && cd thinkaloud
 cp .env.example .env   # add OPENAI_API_KEY
@@ -122,9 +124,9 @@ npm start              # http://localhost:4000 (app host on :4001)
 
 - **Development:** `npm run dev` with hot reload, at http://localhost:5173.
 - **Share with anyone over HTTPS** (required for the microphone): `npm run share` opens Cloudflare quick tunnels and prints public URLs.
-- **Deploy:** [`docs/DEPLOY.md`](docs/DEPLOY.md) covers a static front end on Firebase Hosting with the API at home behind Cloudflare tunnels (systemd units, auto-synced tunnel URLs). Or `docker compose up -d`. Set `PUBLIC_URL`, and point `APP_HOST_URL` at a wildcard domain (`https://apps.example.com` → `https://app-<id>.apps.example.com`). See [`server/src/apphost/README.md`](server/src/apphost/README.md).
+- **Deploy:** [`docs/DEPLOY.md`](docs/DEPLOY.md) covers a static front end on Firebase Hosting with the API at home behind Cloudflare tunnels (systemd units, auto-synced tunnel URLs). Or `docker compose up -d` (single container; it builds uploaded apps inside the container with `BUILD_MODE=local`, so only upload apps you trust, or mount `/var/run/docker.sock` and set `BUILD_MODE=docker`). Set `PUBLIC_URL`, and point `APP_HOST_URL` at a wildcard domain (`https://apps.example.com` → `https://app-<id>.apps.example.com`). See [`server/src/apphost/README.md`](server/src/apphost/README.md).
 
-**Configuration** (`.env`): `OPENAI_API_KEY`, `OPENAI_REALTIME_MODEL` (default `gpt-realtime-2`), `OPENAI_TEXT_MODEL`, `BUILD_MODE=docker|local`, `DATA_DIR`, `GIT_ALLOW_SSH=1` to build private repos with the server's SSH key, and `GOOGLE_CLIENT_ID` for "Sign in with Google" (optional, see [docs/DEPLOY.md](docs/DEPLOY.md#google-sign-in)).
+**Configuration** (`.env`): `OPENAI_API_KEY`, `OPENAI_REALTIME_MODEL` (default `gpt-realtime-2`), `OPENAI_TEXT_MODEL`, `BUILD_MODE=docker|local`, `DATA_DIR`, `GIT_ALLOW_SSH=1` to build private repos with the server's SSH key, and `GOOGLE_CLIENT_ID` for "Sign in with Google" (optional, see [docs/DEPLOY.md](docs/DEPLOY.md#google-sign-in)). Every variable and its default is listed in [docs/API.md](docs/API.md#environment-variables); SaaS billing with Stripe is optional and described in [docs/BILLING.md](docs/BILLING.md).
 
 Supported project types and their status are listed in [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
 
@@ -158,7 +160,7 @@ npx playwright test tests/e2e/openrealtime.spec.ts          # full voice session
 npm run harness -- --scenario all                           # synthetic participants (novice, chatty, silent, German, …)
 ```
 
-Tests never call OpenAI. Playwright blanks `OPENAI_API_KEY` unless `ALLOW_OPENAI_IN_TESTS=1`. The suites that drive real gpt-realtime sessions (`participant.spec.ts`, `participant-hardening.spec.ts`, `fullloop.spec.ts`) only run with that opt-in.
+Tests never call OpenAI. Playwright blanks `OPENAI_API_KEY` unless `ALLOW_OPENAI_IN_TESTS=1`, and it also blanks the `REALTIME_*` and Stripe settings so a test server can never pick up a live voice server or Stripe account from `.env`. The suites that drive real gpt-realtime sessions (`participant.spec.ts`, `participant-hardening.spec.ts`, `fullloop.spec.ts`) are skipped without that opt-in. Each spec starts its own servers on its own ports and `data-*` directory (git-ignored, safe to delete when no test is running); `billing.spec.ts` and `publish-readiness.spec.ts` serve the built web app, so run `npm run build` first.
 
 ## Layout
 
@@ -172,8 +174,12 @@ Tests never call OpenAI. Playwright blanks `OPENAI_API_KEY` unless `ALLOW_OPENAI
 | `web/src/researcher`, `web/src/participant`, `web/src/analytics` | Dashboard, participant runtime, results |
 | `examples/` | Demo shop app, the CrossWeave study protocol |
 | `openrealtime/` | Self-hosted OpenAI-Realtime-compatible voice server (Python) |
-| `docs/` | API contract, research brief, design language, compatibility, realtime notes |
+| `docs/` | API contract and environment variables, deployment, billing, research brief, design language, compatibility, realtime notes |
+| `scripts/`, `deploy/` | Demo seed, Stripe setup, `npm run share`, Firebase deploy and tunnel sync, systemd unit templates |
+| `tests/` | Playwright e2e specs (`tests/e2e`), synthetic-participant harness (`tests/harness`) |
 
 ## License
 
 MIT, for both ThinkAloud and OpenRealtime. The models OpenRealtime downloads have their own licenses, listed in [`openrealtime/THIRD_PARTY.md`](openrealtime/THIRD_PARTY.md).
+
+One dependency is not permissively licensed: the optional webcam eye tracking uses [WebGazer](https://github.com/brownhci/WebGazer) (GPL-3.0-or-later), which is bundled into the built web app. Check its terms before distributing or hosting a build commercially, or build without eye tracking.

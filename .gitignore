@@ -2,6 +2,8 @@ node_modules
 dist
 data
 .env
+.env.*
+!.env.example
 *.log
 test-results
 playwright-report
@@ -15,3 +17,10 @@ tests/fixtures/real-sessions/
 tests/harness/reports/
 tests/fixtures/ort/
 .firebase
+
+# Live study material: hidden success criteria and participant links never go in the repo
+examples/crossweave/
+.claude/
+__pycache__/
+.venv/
+openrealtime/models/

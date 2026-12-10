@@ -64,6 +64,33 @@ change.
 - **Third-party backends** must allow the app origin in CORS (`https://app-<id>.<APP_HOST_URL host>`),
   and OAuth providers must allow it as a redirect URI.
 
+## Network access of builds and server apps
+
+Since 2026-11-28, build containers and server-app containers run on an isolated Docker network and
+reach only the public internet, through an egress gateway (`server/src/apphost/README.md`, "Network
+isolation"; `BUILD_NETWORK_ISOLATION=off` restores the old behaviour). Checked on Docker 29.2.1 in
+`node:22` (22.23) and `node:20` containers attached the way the pipeline attaches them:
+
+| Case | Result |
+|---|---|
+| `npm install` (incl. `esbuild`'s platform binary), with and without the proxy variables | **Works** |
+| pnpm 12 downloaded by corepack, `pnpm install` | **Works** |
+| Yarn Berry 4.9.2 through corepack, `yarn install` | **Works** |
+| `git clone https://github.com/…` inside the container | **Works** |
+| Node `fetch()` to a public https API, Node 20 and 22 (ignores proxy variables) | **Works** (transparent DNS + SNI route) |
+| `curl` with the proxy variables, http and https | **Works** |
+| Server app: reachable from the app host; its own `fetch()` to a public API | **Works** |
+| Host services (`:4000` on the LAN address, on `docker0`, on the sandbox bridge address), cloud metadata, a public name that resolves to `127.0.0.1`, direct connection to a public IP | **Blocked** |
+
+The compatibility table above was produced before network isolation and has not been re-run with
+it. Expect differences only where an app or build needs one of these:
+
+- a non-HTTP connection (Postgres/MySQL/MongoDB/Redis drivers, SMTP, `git://`, `git+ssh://`
+  dependencies): blocked;
+- HTTPS on a port other than 443 from a client that ignores proxy variables: blocked;
+- a backend on the server's own LAN or on the host (`localhost` APIs, a local Supabase): blocked by
+  design.
+
 ## Known limitations
 
 - Expo Router API routes (`+api.ts`), Next.js Middleware edge-only APIs and anything needing a

@@ -30,5 +30,8 @@
   "allowScripts": {
     "esbuild@0.28.2": true
   },
-  "license": "MIT"
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13"
+  }
 }

@@ -1,7 +1,25 @@
+# Patterns here are anchored at the build context root (unlike .gitignore), hence the **/ forms.
 node_modules
 **/node_modules
+.git
+
+# Secrets and local state: never bake these into an image.
+.env
+**/.env
+.env.*
+!.env.example
 data
 data-*
 **/data-*
-.env
+.firebase
+
+# Not needed by the server image (openrealtime alone is several GB of venv + models and has its own .env).
+openrealtime
+tests
 test-results
+playwright-report
+docs
+**/dist
+**/.venv
+**/__pycache__
+*.log

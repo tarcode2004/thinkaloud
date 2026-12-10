@@ -20,6 +20,6 @@ for f in "$REPO"/deploy/systemd/*.service; do
 done
 systemctl --user daemon-reload
 if [ "${1:-}" = "--enable" ]; then
-  systemctl --user enable thinkaloud.service thinkaloud-tunnel-api.service thinkaloud-tunnel-apps.service thinkaloud-sync.service
+  systemctl --user enable thinkaloud.service thinkaloud-tunnel-api.service thinkaloud-tunnel-apps.service thinkaloud-sync.service thinkaloud-tunnel-watchdog.service
   loginctl show-user "$USER" -p Linger | grep -q yes || echo "note: run 'sudo loginctl enable-linger $USER' so the units start at boot without a login"
 fi
