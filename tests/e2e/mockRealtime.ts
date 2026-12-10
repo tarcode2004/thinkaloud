@@ -16,6 +16,12 @@
 //   config.responseDelayMs       how long the model takes to start a reply (default 250)
 //   config.oobBlocksResponses    reject in-band response.create while a classification runs
 //                                (conversation_already_has_active_response), like the real API did
+//   config.paraphrase            record_answer carries the model's own summary instead of the participant's words
+//   config.reask                 instead of recording an answer, the model reads the question again
+//   config.loop                  instead of complete_step, the model records an already recorded answer again
+//   config.deadCreates           the next n in-band response.create are never answered (a stalled model)
+//   config.emptyReplies          the next n in-band responses finish without saying or calling anything (a model that stays silent)
+//   drop()                       the connection dies (data channel closes), as when the network goes away
 //   sent                         every client event (for assertions)
 
 export const MOCK_REALTIME = () => {
@@ -30,6 +36,11 @@ export const MOCK_REALTIME = () => {
     oobBlocksResponses: true,
     /** How long the mock model takes before it answers a response.create. */
     responseDelayMs: 250,
+    paraphrase: false,
+    reask: false,
+    loop: false,
+    deadCreates: 0,
+    emptyReplies: 0,
   };
   const st = {
     dc: null as null | { onmessage: ((m: { data: string }) => void) | null; onopen: (() => void) | null; onclose: (() => void) | null; readyState: string },
@@ -45,6 +56,9 @@ export const MOCK_REALTIME = () => {
     playing: null as null | { rid: string; timer: ReturnType<typeof setTimeout> },
     /** An assistance prompt the system told the model to say ([ASSIST] item or a tool's say_verbatim). */
     pendingSay: null as null | string,
+    /** record_answer calls made so far (config.loop repeats them). */
+    recorded: [] as Record<string, unknown>[],
+    loopAt: 0,
   };
   const sent: Ev[] = [];
   const emit = (ev: Ev) => {
@@ -105,10 +119,16 @@ export const MOCK_REALTIME = () => {
     if (b.question && userSinceSaid) {
       const t = st.lastUser;
       st.lastUserAt = 0; // consumed
-      return call(rid, 'record_answer', { question_id: b.question.question_id, text: t, ...(dontKnow(t) ? { declined: true } : {}) });
+      // A model that asks again instead of taking the answer.
+      if (config.reask && b.say_verbatim) return speak(rid, b.say_verbatim);
+      const args = { question_id: b.question.question_id, text: config.paraphrase ? `SUMMARY of ${t.split(/\s+/).length} words` : t, ...(dontKnow(t) ? { declined: true } : {}) };
+      st.recorded.push(args);
+      return call(rid, 'record_answer', args);
     }
     if (b.say_verbatim && !st.said.some((s) => s.includes(b.say_verbatim!))) return speak(rid, b.say_verbatim);
     const job = String((b as { your_job?: string }).your_job ?? '');
+    // A model going round in circles: it records the answers it already recorded, never complete_step.
+    if (config.loop && !b.question && st.recorded.length) return call(rid, 'record_answer', st.recorded[st.loopAt++ % st.recorded.length]);
     if (!b.question && /call complete_step/i.test(job) && !/do not call complete_step/i.test(job)) return call(rid, 'complete_step', { summary: 'Step finished.' });
     return speak(rid, 'Mm-hm.');
   }
@@ -133,11 +153,22 @@ export const MOCK_REALTIME = () => {
       emit({ type: 'error', error: { type: 'invalid_request_error', code: 'conversation_already_has_active_response', message: 'Conversation already has an active response in progress.' } });
       return;
     }
+    if (config.deadCreates > 0) {
+      config.deadCreates--;
+      return; // never acknowledged
+    }
     const rid = id('resp');
     st.active = { id: rid, done: false };
     emit({ type: 'response.created', response: { id: rid } });
     setTimeout(() => {
       if (st.active?.id !== rid) return;
+      if (config.emptyReplies > 0) {
+        // The model "replies" with nothing at all: no audio, no tool call.
+        config.emptyReplies--;
+        st.active = null;
+        emit({ type: 'response.done', response: { id: rid, status: 'completed', output: [] } });
+        return;
+      }
       const tc = r.tool_choice as { type?: string; name?: string } | string | undefined;
       if (tc && typeof tc === 'object' && tc.name) {
         const b = (st.brief ?? {}) as { question?: { question_id: string } };
@@ -294,5 +325,15 @@ export const MOCK_REALTIME = () => {
     }
   }
   (window as unknown as { RTCPeerConnection: unknown }).RTCPeerConnection = FakePC;
-  (window as unknown as { __mockRt: unknown }).__mockRt = { config, sent, userSays, state: st };
+  /** The network goes away: the data channel closes (the client reconnects with a new peer connection). */
+  function drop() {
+    const dc = st.dc;
+    if (!dc) return;
+    if (st.playing) clearTimeout(st.playing.timer);
+    st.playing = null;
+    st.active = null;
+    dc.readyState = 'closed';
+    dc.onclose?.();
+  }
+  (window as unknown as { __mockRt: unknown }).__mockRt = { config, sent, userSays, drop, state: st };
 };

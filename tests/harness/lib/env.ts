@@ -21,11 +21,13 @@ export function assertNoKey() {
   }
 }
 
-/** Environment for child processes: never carries an OpenAI key. */
+/** Environment for child processes: never carries an OpenAI key, a realtime backend or Stripe. */
 export function keylessEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const k of Object.keys(env)) if (/OPENAI/i.test(k)) delete env[k];
-  return { ...env, OPENAI_API_KEY: '', ...extra };
+  // Also cut any wiring to a live voice server (OpenRealtime → OpenRouter) or Stripe that the
+  // caller's shell may carry: the harness mocks realtime in the browser and never bills.
+  return { ...env, OPENAI_API_KEY: '', REALTIME_BASE_URL: '', REALTIME_PUBLIC_URL: '', REALTIME_API_KEY: '', STRIPE_SECRET_KEY: '', ...extra };
 }
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));

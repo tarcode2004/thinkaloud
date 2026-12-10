@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 
-const PORT = 4860;
+const PORT = 4880; // 4880 API, 4881 app host, 4882 voice stub (4860/4861 belong to google-signin.spec.ts)
 const BASE = `http://localhost:${PORT}`;
 const VOICE_PORT = PORT + 2;
 const DATA = path.resolve('data-readiness');

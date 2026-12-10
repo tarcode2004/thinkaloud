@@ -151,6 +151,7 @@ test('researcher: upload a PDF, configure fields and signature, save, run the co
 
   // Back to the template; collect name, age, gender and a custom question; typed signature.
   await page.getByTitle('Replace the text with the ThinkAloud template').click();
+  await page.getByTestId('confirm-action').click(); // replacing extracted text asks first
   await expect(page.locator('[data-element=withdrawal]')).toHaveAttribute('data-status', 'ok');
   for (const id of ['full_name', 'age', 'gender']) await page.locator(`[data-testid=builtin-${id}] [role=switch]`).click();
   await expect(page.locator('[data-testid=consent-issue][data-key="field:full_name"]')).toBeVisible();

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Tour app</title>
+<style>body{font:16px system-ui;margin:24px}#tour{position:fixed;inset:0;background:#0008}#card{position:absolute;left:80px;top:120px;width:300px;padding:20px;background:#fff}</style></head>
+<body><h1>Reader</h1><p>A post and its replies.</p><div id="root"></div>
+<script>
+// Like CrossWeave: ?tour=1 opens a two-step tour, which Done, "Skip tour" or Escape closes.
+const root = document.getElementById('root');
+const close = () => { root.innerHTML = ''; };
+function step(n) {
+  root.innerHTML = `<div id="tour"><div id="card" data-testid="post-tour-card"><h2>Step ${n}</h2><button id="skip">Skip tour</button> <button data-testid="post-tour-next">${n === 2 ? 'Done' : 'Next'}</button></div></div>`;
+  root.querySelector('#skip').onclick = close;
+  root.querySelector('[data-testid=post-tour-next]').onclick = () => (n === 2 ? close() : step(n + 1));
+}
+const route = () => { if (new URLSearchParams(location.search).get('tour') === '1') setTimeout(() => step(1), 700); else close(); };
+addEventListener('popstate', route); addEventListener('keydown', (e) => e.key === 'Escape' && close()); route();
+</script></body></html>

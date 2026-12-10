@@ -25,6 +25,10 @@ for (const line of fs.readFileSync(path.join(ROOT, '.env'), 'utf8').split('\n'))
   if (m && !(m[1] in process.env)) process.env[m[1]] = m[2];
 }
 
+// Drives real gpt-realtime sessions: skipped unless a key is present (playwright.config.ts blanks it
+// unless ALLOW_OPENAI_IN_TESTS=1), so a plain `npm run e2e` never spends tokens or fails slowly here.
+test.skip(!process.env.OPENAI_API_KEY, 'needs the real OpenAI API: opt in with ALLOW_OPENAI_IN_TESTS=1');
+
 const procs: ChildProcess[] = [];
 async function up(url: string) {
   try {
@@ -49,12 +53,13 @@ async function ensureServers() {
         cwd: path.join(ROOT, 'server'),
         env: { ...process.env, PORT: '4400', APP_HOST_PORT: '4401', APP_HOST_URL: 'http://localhost:4401', PUBLIC_URL: WEB, DATA_DIR: './data-participant', BUILD_MODE: 'local' },
         stdio: 'inherit',
+        detached: true, // own process group: afterAll stops npx and the tsx/node it started
       }),
     );
     await waitUp(`${API}/api/health`);
   }
   if (!(await up(`${WEB}/`))) {
-    procs.push(spawn('npx', ['vite', '--port', '5400', '--strictPort'], { cwd: path.join(ROOT, 'web'), env: { ...process.env, PORT: '4400' }, stdio: 'inherit' }));
+    procs.push(spawn('npx', ['vite', '--port', '5400', '--strictPort'], { cwd: path.join(ROOT, 'web'), env: { ...process.env, PORT: '4400' }, stdio: 'inherit', detached: true }));
     await waitUp(`${WEB}/`);
   }
 }
@@ -251,7 +256,13 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await browser?.close();
-  for (const p of procs) p.kill('SIGTERM');
+  for (const p of procs) {
+    try {
+      process.kill(-p.pid!, 'SIGTERM');
+    } catch {
+      p.kill('SIGTERM');
+    }
+  }
 });
 
 test('unknown link shows a friendly not-found screen', async () => {

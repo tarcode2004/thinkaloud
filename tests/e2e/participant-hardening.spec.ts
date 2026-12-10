@@ -32,6 +32,10 @@ for (const line of fs.readFileSync(path.join(ROOT, '.env'), 'utf8').split('\n'))
   if (m && !(m[1] in process.env)) process.env[m[1]] = m[2];
 }
 
+// Drives real gpt-realtime sessions: skipped unless a key is present (playwright.config.ts blanks it
+// unless ALLOW_OPENAI_IN_TESTS=1), so a plain `npm run e2e` never spends tokens or fails slowly here.
+test.skip(!process.env.OPENAI_API_KEY, 'needs the real OpenAI API: opt in with ALLOW_OPENAI_IN_TESTS=1');
+
 // ── servers ──────────────────────────────────────────────────────────────────
 const procs: ChildProcess[] = [];
 async function up(url: string) {
@@ -56,12 +60,13 @@ async function ensureServers() {
         cwd: path.join(ROOT, 'server'),
         env: { ...process.env, PORT: API_PORT, APP_HOST_PORT: APP_PORT, APP_HOST_URL: `http://localhost:${APP_PORT}`, PUBLIC_URL: WEB, DATA_DIR, BUILD_MODE: 'local' },
         stdio: 'inherit',
+        detached: true, // own process group: afterAll stops npx and the tsx/node it started
       }),
     );
     await waitUp(`${API}/api/health`);
   }
   if (!(await up(`${WEB}/`))) {
-    procs.push(spawn('npx', ['vite', '--port', WEB_PORT, '--strictPort'], { cwd: path.join(ROOT, 'web'), env: { ...process.env, PORT: API_PORT, VITE_NO_HMR: '1' }, stdio: 'inherit' }));
+    procs.push(spawn('npx', ['vite', '--port', WEB_PORT, '--strictPort'], { cwd: path.join(ROOT, 'web'), env: { ...process.env, PORT: API_PORT, VITE_NO_HMR: '1' }, stdio: 'inherit', detached: true }));
     await waitUp(`${WEB}/`);
   }
 }
@@ -346,7 +351,13 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await browser?.close();
-  for (const p of procs) p.kill('SIGTERM');
+  for (const p of procs) {
+    try {
+      process.kill(-p.pid!, 'SIGTERM');
+    } catch {
+      p.kill('SIGTERM');
+    }
+  }
 });
 
 const shopTask = (over: Json = {}) => ({
@@ -832,6 +843,8 @@ test('6 · eye tracking: 9-point calibration + validation on a fake face, gaze s
     const { context, page } = await newSessionPage(eyeBrowser);
     await enterSession(page, token, { eye: true });
     await expect(page.getByTestId('calibration')).toBeVisible();
+    // A still image of a face never tracks accurately: accept any error here (the "too inaccurate" path is M22 in participant-mock.spec.ts).
+    await page.evaluate(() => ((window as unknown as { __taCalibrationMaxErrorPx: number }).__taCalibrationMaxErrorPx = 1e9));
     await expect(page.getByText(/Center your face|isn’t available/)).toBeVisible({ timeout: 120_000 });
     await expect(page.getByText('Eye tracking isn’t available')).toHaveCount(0);
     await shot(page, 'eye-position');

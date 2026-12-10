@@ -7,7 +7,7 @@
 //   npx playwright test tests/e2e/openrealtime.spec.ts                 # mock LLM (free, deterministic)
 //   ORT_LIVE_LLM=1 npx playwright test tests/e2e/openrealtime.spec.ts  # DeepSeek via OpenRouter (costs money)
 //
-// Ports: API 4820, app host 4821, Vite 5820, OpenRealtime 8790 (ORT_E2E_*_PORT), DATA_DIR ./data-ort.
+// Ports: API 4850, app host 4851, Vite 5850, OpenRealtime 8790 (ORT_E2E_*_PORT), DATA_DIR ./data-ort.
 // Needs the openrealtime venv (openrealtime/.venv) and its GPU models.
 import { test, expect, chromium, type Browser, type Page } from '@playwright/test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
@@ -19,9 +19,9 @@ import AdmZip from 'adm-zip';
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const ORT_DIR = path.join(ROOT, 'openrealtime');
 const PY = path.join(ORT_DIR, '.venv/bin/python');
-const API_PORT = process.env.ORT_E2E_API_PORT || '4820';
-const APP_PORT = process.env.ORT_E2E_APP_PORT || '4821';
-const WEB_PORT = process.env.ORT_E2E_WEB_PORT || '5820';
+const API_PORT = process.env.ORT_E2E_API_PORT || '4850';
+const APP_PORT = process.env.ORT_E2E_APP_PORT || '4851';
+const WEB_PORT = process.env.ORT_E2E_WEB_PORT || '5850';
 const ORT_PORT = process.env.ORT_E2E_ORT_PORT || '8790';
 const DATA_DIR = process.env.ORT_E2E_DATA_DIR || './data-ort';
 const LIVE = process.env.ORT_LIVE_LLM === '1';
