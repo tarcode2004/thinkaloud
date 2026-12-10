@@ -38,6 +38,7 @@ import numpy as np
 from . import audio as _audio
 
 from . import events as E
+from . import noise
 from .audio import Resampler, pcm16_bytes_to_float32
 from .config import Config
 
@@ -45,6 +46,13 @@ log = logging.getLogger("ort.session")
 
 IN_SR = 16000      # engine input rate (VAD / STT)
 OUT_SR = 24000     # TTS / wire output rate
+
+# Input audio waiting for the turn detector. Appends are real time for a live mic, but a client may
+# push audio as fast as its link allows: above IN_BACKLOG_SOFT_S the transport stops reading until the
+# detector has caught up (back-pressure, nothing is lost); IN_BACKLOG_HARD_S is the safety net for
+# paths that cannot wait (WebRTC media, direct feeds), beyond it new audio is dropped.
+IN_BACKLOG_SOFT_S = 120
+IN_BACKLOG_HARD_S = 1800
 
 
 # ===================================================================== cross-session scheduling
@@ -87,6 +95,17 @@ class _Scheduler:
 
 SCHED = _Scheduler()
 
+# Process-wide counters of per-session limits that were hit (shown in /health).
+LIMIT_COUNTERS = {"llm_budget_exhausted": 0}
+
+# What a client is told when a response fails for a reason on the operator's side. The provider's own
+# words (API key, credits, account URLs, upstream bodies) stay in the server log.
+_PUBLIC_LLM_ERRORS = {
+    "rate_limited": "The language model is busy right now. Please try again in a moment.",
+    "context_length_exceeded": "The conversation is too long for the model's context window.",
+}
+_GENERIC_LLM_ERROR = "The language model is temporarily unavailable. Please try again."
+
 
 # ===================================================================== engine bundle
 
@@ -119,14 +138,37 @@ def load_engine(cfg: Config, llm: Any = None) -> Engine:
     if llm is None:
         from .llm import make_llm
         llm = make_llm({"llm": cfg.llm})
-    stt = STT(device=cfg.device)
+    stt = STT(device=cfg.device, noise_filter=cfg.noise_filter)
     tts = TTS(device=cfg.device, question_rise_st=cfg.question_rise_st)
     sf = (lambda s, language=None, prompt=None: StreamingTranscriber(s, language=language, prompt=prompt)) \
         if StreamingTranscriber else None
-    return Engine(llm=llm, tts=tts, stt=stt, turn_factory=lambda c: TurnDetector(c), streaming_factory=sf, name="ort")
+    return Engine(llm=llm, tts=tts, stt=stt, turn_factory=lambda c: TurnDetector(c, defaults=cfg.turn_defaults()),
+                  streaming_factory=sf, name="ort")
 
 
 # ===================================================================== audio output
+
+class _Heard(str):
+    """A transcript as the session uses it; `reason` says why it was replaced by '' (noise filter)."""
+    reason: str | None = None
+    raw: str = ""
+
+    def __new__(cls, text: str, reason: str | None = None, raw: str = ""):
+        o = super().__new__(cls, text)
+        o.reason, o.raw = reason, raw
+        return o
+
+
+def _evidence(src: Any) -> noise.Evidence | None:
+    """Acoustic evidence for an utterance from a turn event / `utterance_stats()` dict, if it has any."""
+    if src is None:
+        return None
+    get = src.get if isinstance(src, dict) else (lambda k: getattr(src, k, None))
+    v, lv = get("voiced_ms"), get("level_db")
+    if v is None and lv is None:
+        return None
+    return noise.Evidence(voiced_ms=v, level_db=lv, ref_db=get("ref_db"), escaped=bool(get("escaped")))
+
 
 class _OutItem:
     __slots__ = ("item_id", "response_id", "output_index", "content_index", "chunks", "pushed", "sent",
@@ -413,6 +455,10 @@ class _ContextExceeded(Exception):
     pass
 
 
+class _BudgetExceeded(Exception):
+    pass
+
+
 @dataclass
 class _Msg:
     item: dict
@@ -452,12 +498,15 @@ class Response:
     msg: _Msg | None = None
     finalized: bool = False
     llm_source: AsyncIterator | None = None
+    spec_task: asyncio.Task | None = None    # speculative LLM stream feeding llm_source
     usage: dict | None = None
     meta: dict | None = None
     created_at: float = field(default_factory=time.monotonic)
     first_audio_at: float | None = None
     prompt_chars: int = 0
     audio_out_samples: int = 0
+    out_chars: int = 0                # LLM output streamed so far (text + tool arguments)
+    accounted: bool = False           # its output tokens were added to the session's budget
 
 
 def _heard_text(marks: list[tuple[int, str]], samples: int) -> str:
@@ -468,9 +517,16 @@ def _heard_text(marks: list[tuple[int, str]], samples: int) -> str:
 
 class Session:
     def __init__(self, engine: Engine, cfg: Config, session_config: dict, *, transport: str = "websocket",
-                 output: AudioOutput | None = None):
+                 output: AudioOutput | None = None, clock: Callable[[], float] | None = None):
         self.engine = engine
         self.cfg = cfg
+        # Lifetime / idle bookkeeping (enforced by the server's reaper; the clock is injectable for tests).
+        self.clock: Callable[[], float] = clock or time.monotonic
+        self.created_at = self.last_activity = self.clock()
+        # LLM spend of this session (see _charge_llm_request).
+        self.llm_requests = 0
+        self.llm_output_tokens = 0
+        self._budget_reported = False
         self.config = session_config
         self.id = session_config.get("id") or E.new_id("sess")
         self.config["id"] = self.id
@@ -492,6 +548,7 @@ class Session:
         self._in_q: asyncio.Queue = asyncio.Queue()
         self._in_task: asyncio.Task | None = None
         self._in_total = 0                       # 16k samples since session start
+        self._in_pending = 0                     # 16k samples queued for the input worker
         self._buf: list[np.ndarray] = []
         self._buf_start = 0                      # absolute sample of _buf[0]
         self._buf_len = 0
@@ -534,6 +591,67 @@ class Session:
                type_: str = "invalid_request_error") -> None:
         self._emit(E.error_event(code, message, type_=type_, param=param, event_id=event_id))
 
+    # ------------------------------------------------------------------ lifetime / idle
+    def touch(self) -> None:
+        """The client did something: sent an event or a frame of audio (silent or not)."""
+        self.last_activity = self.clock()
+
+    def idle_s(self) -> float:
+        """Seconds without any client event, client audio frame or assistant output. A microphone
+        that keeps streaming is activity even when it is silent (a participant working quietly on a
+        task); silence that a transport fills in for a missing stream is not."""
+        if self.output.busy() or any(not r.finalized for r in self.responses.values()):
+            self.touch()
+            return 0.0
+        return max(0.0, self.clock() - self.last_activity)
+
+    def age_s(self) -> float:
+        return max(0.0, self.clock() - self.created_at)
+
+    # ------------------------------------------------------------------ LLM budget
+    def _budget_left(self) -> str | None:
+        """None while the session may make another LLM request, else what ran out."""
+        mr = int(getattr(self.cfg, "session_max_llm_requests", 0) or 0)
+        mt = int(getattr(self.cfg, "session_max_output_tokens", 0) or 0)
+        if mr and self.llm_requests >= mr:
+            return f"LLM request limit ({mr})"
+        if mt and self.llm_output_tokens >= mt:
+            return f"output token limit ({mt})"
+        return None
+
+    def _charge_llm_request(self) -> None:
+        """Called before every LLM stream (in-band, out-of-band, speculative)."""
+        what = self._budget_left()
+        if what is not None:
+            raise _BudgetExceeded(f"This session has used up its {what}. Start a new session to continue.")
+        self.llm_requests += 1
+
+    def _account_llm(self, r: "Response") -> None:
+        """Add a finished (or cancelled) response's output tokens and extra upstream requests."""
+        if r.accounted:
+            return
+        r.accounted = True
+        u = r.usage or {}
+        tok = u.get("completion_tokens") or u.get("output_tokens")
+        self.llm_output_tokens += int(tok) if isinstance(tok, (int, float)) and tok > 0 else r.out_chars // 4
+        m = r.meta or {}
+        att = m.get("attempts")
+        extra = max(0, len(att) - 1) if isinstance(att, list) else int(bool(m.get("hedged")))
+        for k in ("reasked", "midstream_retried"):
+            v = m.get(k)
+            extra += int(v) if isinstance(v, (int, bool)) else 0
+        self.llm_requests += extra
+
+    def _budget_exhausted(self, r: "Response", e: Exception) -> None:
+        LIMIT_COUNTERS["llm_budget_exhausted"] += 1
+        self.stats["llm_budget_exhausted"] = self.stats.get("llm_budget_exhausted", 0) + 1
+        log.warning("session %s: %s (requests=%d, output tokens=%d)", self.id, e, self.llm_requests, self.llm_output_tokens)
+        err = {"type": "invalid_request_error", "code": "session_budget_exceeded", "message": str(e)}
+        self._finalize(r, "failed", error=err)
+        if not self._budget_reported:       # once per session; every refused response still says why
+            self._budget_reported = True
+            self._error("session_budget_exceeded", str(e))
+
     def _spawn(self, coro) -> asyncio.Task:
         t = asyncio.get_running_loop().create_task(coro)
         self._tasks.add(t)
@@ -575,6 +693,7 @@ class Session:
     async def handle(self, ev: Any) -> None:
         if not isinstance(ev, dict):
             return self._error("invalid_type", f"Invalid type for event: expected an object, but got {E._type_name(ev)} instead.")
+        self.touch()
         eid = ev.get("event_id") if isinstance(ev.get("event_id"), str) else None
         if "type" not in ev:
             return self._error("missing_required_parameter", "Missing required parameter: 'type'.", param="type", event_id=eid)
@@ -592,9 +711,9 @@ class Session:
                 await r
         except E.SessionConfigError as e:
             self._error(e.code, str(e), param=e.param, event_id=eid)
-        except Exception as e:  # never kill the connection on one bad event
-            log.exception("handling %s failed", t)
-            self._error("server_error", f"Failed to handle {t}: {e}", event_id=eid, type_="server_error")
+        except Exception:  # never kill the connection on one bad event
+            log.exception("handling %s failed", t)   # the detail stays here: exception text is not for clients
+            self._error("server_error", f"Failed to handle {t}: internal error.", event_id=eid, type_="server_error")
 
     # --- session
     async def _h_session_update(self, ev: dict) -> None:
@@ -603,6 +722,8 @@ class Session:
         patch = ev["session"]
         if not isinstance(patch, dict):
             raise E._bad_type("session", "an object", patch)
+        if patch.get("model") is not None and not isinstance(patch["model"], str):
+            raise E._bad_type("session.model", "a string", patch["model"])
         if patch.get("model") and patch["model"] != self.config.get("model"):
             name, _ = self.cfg.resolve_model(patch["model"])
             patch = {**patch, "model": name}
@@ -637,18 +758,34 @@ class Session:
 
     def _on_pause(self, audio: Any, start_ms: int, end_ms: int) -> None:
         """TurnDetector callback (runs in the detector thread) at the first ~200 ms pause."""
-        self._pause_hit = (audio, int(end_ms))
+        st = None
+        det = self._turn
+        if det is not None and hasattr(det, "utterance_stats"):
+            with contextlib.suppress(Exception):
+                st = det.utterance_stats()
+        self._pause_hit = (audio, int(end_ms), st)
 
     # --- input audio buffer
-    def _h_append(self, ev: dict) -> None:
+    async def _h_append(self, ev: dict) -> None:
         if "audio" not in ev:
             raise E.SessionConfigError("Missing required parameter: 'audio'.", "audio", "missing_required_parameter")
         raw = _b64(ev["audio"], "audio")
         fmt = self.config["audio"]["input"].get("format") or {}
         self.append_input(raw, fmt)
+        await self.throttle_input()
+
+    async def throttle_input(self) -> None:
+        """Back-pressure for transports that can wait: returns once the queued input is small again."""
+        if self._in_pending <= IN_BACKLOG_SOFT_S * IN_SR:
+            return
+        self.stats["input_throttled"] = self.stats.get("input_throttled", 0) + 1
+        while self._in_pending > IN_BACKLOG_SOFT_S * IN_SR // 2 and not self.closed \
+                and self._in_task is not None and not self._in_task.done():
+            await asyncio.sleep(0.01)
 
     def append_input(self, raw: bytes, fmt: dict | None = None) -> None:
         """Client audio in the session's input format (pcm16 24 kHz, or G.711 μ/A-law 8 kHz)."""
+        self.touch()
         ftype = (fmt or {}).get("type", "audio/pcm")
         if ftype in ("audio/pcmu", "audio/pcma"):
             pcm16_8k = _g711_decode(raw, ftype == "audio/pcmu")
@@ -669,7 +806,15 @@ class Session:
         # pause / speech hooks keep their per-chunk timing.
         step = IN_SR // 2
         for i in range(0, pcm.size, step):
-            self._in_q.put_nowait(pcm[i:i + step])
+            if self._in_pending > IN_BACKLOG_HARD_S * IN_SR:
+                # far faster than the detector can take it and the transport did not (or could not) wait
+                if "input_dropped_samples" not in self.stats:
+                    log.warning("session %s: input audio backlog over %d s, dropping", self.id, IN_BACKLOG_HARD_S)
+                self.stats["input_dropped_samples"] = self.stats.get("input_dropped_samples", 0) + pcm.size - i
+                return
+            c = pcm[i:i + step]
+            self._in_pending += c.size
+            self._in_q.put_nowait(c)
 
     async def _drain_input(self) -> None:
         await self._in_q.join()
@@ -691,7 +836,7 @@ class Session:
                                 self._streamer.feed(chunk)
                         hit, self._pause_hit = self._pause_hit, None
                         if hit is not None:
-                            self._maybe_speculate(hit[0], self._abs(hit[1]))
+                            self._maybe_speculate(hit[0], self._abs(hit[1]), _evidence(hit[2]))
                         elif self._spec is not None and getattr(det, "in_speech", False) \
                                 and getattr(det, "paused", True) is False:
                             self._discard_spec()   # the user resumed talking
@@ -703,6 +848,7 @@ class Session:
             except Exception:
                 log.exception("input processing failed")
             finally:
+                self._in_pending -= chunk.size
                 self._in_q.task_done()
 
     def _trim_buffer(self) -> None:
@@ -710,6 +856,11 @@ class Session:
         if self.td is None:
             return
         keep = int(IN_SR * (self.td.get("prefix_padding_ms", 300) + 700) / 1000)
+        # The detector may be holding an onset back (primary-speaker gate) that a later
+        # speech_started will reach back to: keep the audio from there (bounded).
+        ps = getattr(self._turn, "pending_start_ms", None)
+        if isinstance(ps, int):
+            keep = max(keep, min(12 * IN_SR, self._in_total - self._abs(ps) + IN_SR // 10))
         while self._buf and self._buf_len - self._buf[0].size >= keep:
             c = self._buf.pop(0)
             self._buf_len -= c.size
@@ -786,7 +937,8 @@ class Session:
                 self._turn.on_pause = self._on_pause
         self._turn_offset = self._in_total   # the detector's timeline restarts here
 
-    def _commit_item(self, item_id: str, audio16k: np.ndarray, transcript_future: asyncio.Future | None = None) -> dict:
+    def _commit_item(self, item_id: str, audio16k: np.ndarray, transcript_future: asyncio.Future | None = None,
+                     evidence: "noise.Evidence | None" = None, level_seq: int = 0) -> dict:
         item = {"id": item_id, "object": "realtime.item", "type": "message", "status": "completed", "role": "user",
                 "content": [{"type": "input_audio", "transcript": None}],
                 "_audio_ms": int(audio16k.size * 1000 / IN_SR)}
@@ -798,12 +950,33 @@ class Session:
         self._announce_item(item, prev)
         if transcript_future is not None:
             self._transcripts[item_id] = transcript_future
-            self._spawn(self._transcribe(item, audio16k, precomputed=transcript_future))
+            self._spawn(self._transcribe(item, audio16k, precomputed=transcript_future, level_seq=level_seq))
         else:
-            self._transcripts[item_id] = self._spawn(self._transcribe(item, audio16k))
+            self._transcripts[item_id] = self._spawn(self._transcribe(item, audio16k, evidence=evidence,
+                                                                      level_seq=level_seq))
         return item
 
-    async def _transcribe(self, item: dict, audio: np.ndarray, precomputed: asyncio.Future | None = None) -> str:
+    async def _stt_text(self, audio: np.ndarray, evidence: "noise.Evidence | None" = None) -> str:
+        """Final transcript of `audio`, screened: Whisper's stock phrases over weak audio and the
+        transcription prompt coming back are noise and become '' (a `_Heard` carrying the reason)."""
+        tcfg = self.config["audio"]["input"].get("transcription") or {}
+        prompt = tcfg.get("prompt")
+        text = await SCHED.urgent_transcribe(self.engine.stt, audio, language=tcfg.get("language"), prompt=prompt,
+                                             **self._stt_stream_kw())
+        text = (text or "").strip()
+        if not text or not getattr(self.cfg, "noise_filter", True):
+            return text
+        reason = noise.classify(text, prompt, evidence,
+                                min_voiced_ms=int(getattr(self.cfg, "hallucination_min_voiced_ms", 300)),
+                                margin_db=float(getattr(self.cfg, "primary_margin_db", 10.0)))
+        if reason is None:
+            return text
+        if log.isEnabledFor(logging.DEBUG):
+            log.debug("session %s: transcript %r is noise (%s, %s)", self.id, text, reason, evidence)
+        return _Heard("", reason, text)
+
+    async def _transcribe(self, item: dict, audio: np.ndarray, precomputed: asyncio.Future | None = None,
+                          evidence: "noise.Evidence | None" = None, level_seq: int = 0) -> str:
         tcfg = self.config["audio"]["input"].get("transcription")
         item_id = item["id"]
         t0 = time.monotonic()
@@ -811,21 +984,30 @@ class Session:
             if precomputed is not None:
                 text = await precomputed
             else:
-                lang = (tcfg or {}).get("language")
-                prompt = (tcfg or {}).get("prompt")
-                text = await SCHED.urgent_transcribe(self.engine.stt, audio, language=lang, prompt=prompt,
-                                                     **self._stt_stream_kw()) if audio.size else ""
+                text = await self._stt_text(audio, evidence) if audio.size else ""
+            reason = getattr(text, "reason", None)
             text = (text or "").strip()
         except asyncio.CancelledError:
             raise
-        except Exception as e:
+        except Exception:
             log.exception("transcription failed")
             if tcfg is not None:
                 self._emit(E.server_event("conversation.item.input_audio_transcription.failed", item_id=item_id,
                                           content_index=0, error={"type": "transcription_error", "code": "audio_unintelligible",
-                                                                  "message": str(e), "param": None}))
+                                                                  "message": "The audio could not be transcribed.", "param": None}))
             return ""
         self.stats["last_stt_ms"] = (time.monotonic() - t0) * 1000
+        if reason:
+            noise.count("transcripts_suppressed")
+            noise.count("suppressed_" + reason)
+            self.stats["noise_suppressed"] = self.stats.get("noise_suppressed", 0) + 1
+            log.info("session %s: utterance %s dropped as noise (%s)", self.id, item_id, reason)
+        if not text and level_seq:
+            # nothing intelligible: this was not the user, so it must not shape their reference level
+            det = self._turn
+            if det is not None and hasattr(det, "discard_level"):
+                with contextlib.suppress(Exception):
+                    det.discard_level(level_seq)
         if item_id in self.index:
             item["content"][0]["transcript"] = text
         if tcfg is not None and not self.closed:
@@ -839,6 +1021,8 @@ class Session:
                                   usage={"type": "duration", "seconds": round(audio.size / IN_SR, 3)})
             inc = self.config.get("include") or []
             done["logprobs"] = [] if "item.input_audio_transcription.logprobs" in inc else None
+            if reason:
+                done["noise"] = {"reason": reason}     # non-OpenAI: why the transcript is empty
             self._emit(done)
         return text
 
@@ -873,19 +1057,28 @@ class Session:
             audio = self._buffer_slice(start, end)
             self._consume_buffer(end)
             spec = self._take_spec(item_id, pos)
-            self._commit_item(item_id, audio, transcript_future=spec["stt"] if spec else None)
+            self._commit_item(item_id, audio, transcript_future=spec["stt"] if spec else None,
+                              evidence=_evidence(tev), level_seq=int(getattr(tev, "seq", 0) or 0))
             if td.get("create_response", True):
                 if self.active is not None and not self.active.finalized:
                     self._pending_auto = True
                     if spec:
                         self._cancel_spec_llm(spec)
                 else:
-                    self._start_response(self._response_from_session(auto=True),
-                                         llm_source=self._spec_source(spec) if spec and spec.get("llm") else None)
+                    r = self._response_from_session(auto=True)
+                    if spec and spec.get("llm"):
+                        r.spec_task = spec["llm"]
+                        self._start_response(r, llm_source=self._spec_source(spec))
+                    else:
+                        self._start_response(r)
             else:
                 self._arm_idle()
         elif typ in ("likely_end", "speech_paused", "end_of_turn_candidate", "turn_likely_end"):
-            self._maybe_speculate(None, pos)
+            st = None
+            if hasattr(self._turn, "utterance_stats"):
+                with contextlib.suppress(Exception):
+                    st = self._turn.utterance_stats()
+            self._maybe_speculate(None, pos, _evidence(st))
         elif typ in ("speech_resumed", "resumed"):
             self._discard_spec()
         elif typ in ("timeout_triggered", "idle_timeout"):
@@ -1022,7 +1215,8 @@ class Session:
         if det is not None and hasattr(det, "clear_playback"):
             det.clear_playback()
 
-    def _maybe_speculate(self, audio: np.ndarray | None, speech_end: int) -> None:
+    def _maybe_speculate(self, audio: np.ndarray | None, speech_end: int,
+                         evidence: "noise.Evidence | None" = None) -> None:
         """Likely end of turn: start STT now (and the LLM in auto-response mode). Confirmed by a
         speech_stopped with the same speech end; discarded if the user keeps talking."""
         if not self.cfg.speculative or self._spec is not None or self._speech_item is None:
@@ -1032,9 +1226,7 @@ class Session:
             audio = self._buffer_slice(max(self._buf_start, self._speech_start), min(self._in_total, speech_end + IN_SR // 5))
         if audio.size < IN_SR // 5:
             return
-        tcfg = self.config["audio"]["input"].get("transcription") or {}
-        stt = asyncio.ensure_future(SCHED.urgent_transcribe(self.engine.stt, audio, language=tcfg.get("language"),
-                                                            prompt=tcfg.get("prompt"), **self._stt_stream_kw()))
+        stt = asyncio.ensure_future(self._stt_text(audio, evidence))
         det = self._turn
         if det is not None and hasattr(det, "set_transcript_hint"):
             # Lexical end-of-turn hint for semantic_vad ("I'd like to..." is not finished).
@@ -1043,7 +1235,8 @@ class Session:
         spec = {"item": self._speech_item, "end": speech_end, "stt": stt, "version": self._conv_version, "llm": None,
                 "queue": None, "t": time.monotonic()}
         self._spec = spec
-        if td.get("create_response", True) and (self.active is None or self.active.finalized):
+        if td.get("create_response", True) and (self.active is None or self.active.finalized) \
+                and self._budget_left() is None:
             spec["queue"] = asyncio.Queue()
             spec["llm"] = self._spawn(self._spec_llm(spec))
 
@@ -1053,13 +1246,19 @@ class Session:
             text = (await spec["stt"]) or ""
             r = self._response_from_session(auto=True)
             msgs = self._build_messages(r, extra_user=text.strip())
+            self._charge_llm_request()
             agen = self.engine.llm.stream(msgs, r.tools, r.tool_choice, r.temperature, _max_tokens(r.max_output_tokens))
+            chars, done = 0, False
             try:
                 async for ev in agen:
                     q.put_nowait(ev)
+                    chars += len(getattr(ev, "text", "") or "")
                     if ev.type in ("done", "error"):
+                        done = True
                         break
             finally:
+                if not done:      # discarded or failed: the response that would account for it never sees `done`
+                    self.llm_output_tokens += chars // 4
                 with contextlib.suppress(Exception):
                     await agen.aclose()
         except asyncio.CancelledError:
@@ -1349,6 +1548,9 @@ class Session:
         mods = spec.get("output_modalities") or spec.get("modalities") or s.get("output_modalities") or ["audio"]
         mods = ["audio"] if "audio" in mods else ["text"]
         conv = spec.get("conversation", "auto")
+        voice = audio_out.get("voice") or spec.get("voice") or s["audio"]["output"].get("voice", "alloy")
+        if isinstance(voice, dict):          # OpenAI custom-voice form {"id": ...}: the engine takes names
+            voice = voice.get("id") or "alloy"
         return Response(
             id=E.new_id("resp"), in_band=conv not in ("none", None) if "conversation" in spec else True,
             modalities=mods,
@@ -1356,7 +1558,7 @@ class Session:
             tools=spec["tools"] if spec.get("tools") is not None else s.get("tools") or [],
             tool_choice=spec.get("tool_choice") or s.get("tool_choice", "auto"),
             metadata=spec.get("metadata"),
-            voice=audio_out.get("voice") or spec.get("voice") or s["audio"]["output"].get("voice", "alloy"),
+            voice=voice,
             speed=float(s["audio"]["output"].get("speed", 1.0)),
             max_output_tokens=spec.get("max_output_tokens", spec.get("max_response_output_tokens", s.get("max_output_tokens", "inf"))),
             temperature=spec.get("temperature", s.get("temperature")),
@@ -1555,10 +1757,12 @@ class Session:
 
     async def _run_response(self, r: Response) -> None:
         agen = None
+        out_cap = int(getattr(self.cfg, "session_max_output_tokens", 0) or 0)
         try:
             if r.llm_source is None:
                 await self._await_inputs(r)
                 msgs = self._build_messages(r)
+                self._charge_llm_request()
                 r.llm_source = self.engine.llm.stream(msgs, r.tools, r.tool_choice, r.temperature,
                                                       _max_tokens(r.max_output_tokens))
             else:
@@ -1568,8 +1772,13 @@ class Session:
                 et = getattr(ev, "type", None)
                 if et == "text_delta":
                     if ev.text:
+                        r.out_chars += len(ev.text)
+                        if out_cap and self.llm_output_tokens + r.out_chars // 4 > out_cap:
+                            raise _BudgetExceeded(f"This session has used up its output token limit ({out_cap}). "
+                                                  "Start a new session to continue.")
                         self._on_text(r, ev.text)
                 elif et == "tool_call" and ev.tool_call is not None:
+                    r.out_chars += len(str(getattr(ev.tool_call, "arguments", "") or ""))
                     self._on_tool_call(r, ev.tool_call)
                 elif et == "error":
                     raise _LLMFailure(ev.error or "LLM error", ((getattr(ev, "meta", None) or {}).get("code")))
@@ -1593,14 +1802,20 @@ class Session:
         except _ContextExceeded as e:
             self._finalize(r, "failed", error={"type": "invalid_request_error", "code": "context_length_exceeded",
                                                "message": str(e)})
+        except _BudgetExceeded as e:
+            self._budget_exhausted(r, e)
         except _LLMFailure as e:
-            log.warning("response %s failed: %s", r.id, e)
-            # meta.code from the LLM layer: insufficient_credits | rate_limited | context_length_exceeded | ...
+            # The LLM layer's text names the provider, the API key and account URLs: it is logged, the
+            # client gets the short code (insufficient_credits | invalid_api_key | rate_limited |
+            # context_length_exceeded | llm_error, as before) and a generic message.
+            log.warning("response %s failed (%s): %s", r.id, e.code, e)
             typ = "invalid_request_error" if e.code == "context_length_exceeded" else "server_error"
-            self._finalize(r, "failed", error={"type": typ, "code": e.code, "message": str(e)})
-        except Exception as e:
+            self._finalize(r, "failed", error={"type": typ, "code": e.code,
+                                               "message": _PUBLIC_LLM_ERRORS.get(e.code, _GENERIC_LLM_ERROR)})
+        except Exception:
             log.exception("response %s crashed", r.id)
-            self._finalize(r, "failed", error={"type": "server_error", "code": "server_error", "message": str(e)})
+            self._finalize(r, "failed", error={"type": "server_error", "code": "server_error",
+                                               "message": "The response failed because of an internal error."})
         finally:
             if agen is not None:
                 with contextlib.suppress(BaseException):
@@ -1816,6 +2031,10 @@ class Session:
         heard = None
         if r.task is not None and not r.task.done():
             r.task.cancel()
+        if r.spec_task is not None and not r.spec_task.done():
+            # normally stopped by _spec_source's cleanup, but that never runs when the response task
+            # is cancelled before its first step: the LLM stream would run on unheard
+            r.spec_task.cancel()
         m = r.msg
         if m is not None and m.audio:
             for t in (m.tts_task, m.pacer_task):
@@ -1830,6 +2049,7 @@ class Session:
                 self._emit(E.server_event("conversation.item.truncated", item_id=m.item["id"], content_index=0, audio_end_ms=ms))
         if not emit:
             r.finalized = True
+            self._account_llm(r)
             return
         self._finalize(r, "cancelled", reason=reason, heard_samples=heard)
 
@@ -1839,6 +2059,8 @@ class Session:
             return
         r.finalized = True
         r.status = status
+        self._account_llm(r)
+        self.touch()
         if r.msg is not None:
             m = r.msg
             if status != "completed" and m.audio and heard_samples is None:

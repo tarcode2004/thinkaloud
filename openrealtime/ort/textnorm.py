@@ -12,6 +12,7 @@ de, hi, ja, ...); English is the default.
 """
 from __future__ import annotations
 
+import logging
 import re
 import unicodedata
 
@@ -19,6 +20,8 @@ try:
     from num2words import num2words as _n2w
 except Exception:  # pragma: no cover
     _n2w = None
+
+log = logging.getLogger("ort.textnorm")
 
 __all__ = ["to_display", "to_speech", "strip_markdown", "number_to_words", "SpeechNormalizer"]
 
@@ -256,6 +259,8 @@ def _money(m: re.Match, lang: str) -> str:
         sc = _SCALE.get(scale, scale)
         sc = _SCALE_L10N.get(lang, {}).get(sc, sc) if lang != "en" else sc
         return f"{_num_str_to_words(amt, lang)} {sc} {many}".strip()
+    if amt.count(".") > 1:      # "$1.2.3": not an amount with cents; read the number groups
+        return f"{_num_str_to_words(amt, lang)} {many}".strip()
     if "." in amt:
         whole, frac = amt.split(".", 1)
         frac = (frac + "0")[:2]
@@ -366,6 +371,10 @@ def _expand_numbers(s: str, lang: str) -> str:
                              if 1 <= int(m.group(2)) <= 12 else m.group(0), s)
     if en:
         s = _RE_DECADE.sub(lambda m: _decade(m.group(1)), s)
+    if lang in _COMMA_DECIMAL and _has_words(lang):
+        # "1.000.000" / "2.500.000,50" are grouped thousands there, not a version "1 point 0 point 0"
+        s = re.sub(r"(?<![\w.,])\d{1,3}(?:\.\d{3}){2,}(?:,\d+)?(?![\w]|[.,]\d)",
+                   lambda m: _num_str_to_words(m.group(0), lang), s)
     s = _RE_VERSION.sub(lambda m: f" {_POINT.get(lang, 'point')} ".join(
         number_to_words(int(p), lang) for p in m.group(0).split(".")), s)
     if en:
@@ -490,7 +499,10 @@ def to_speech(s: str, lang: str = "en") -> str:
     elif lang in _ABBR_L10N:
         for k, v in sorted(_ABBR_L10N[lang].items(), key=lambda kv: -len(kv[0])):
             s = re.sub(r"(?<!\w)" + re.escape(k) + r"(?!\w)", v, s)
-    s = _expand_numbers(s, lang)
+    try:
+        s = _expand_numbers(s, lang)
+    except Exception:   # an odd number format must not silence the rest of the response: the TTS
+        log.warning("number expansion failed; speaking the digits as written", exc_info=True)
     if lang == "en":
         s = re.sub(r"(?<=\w)\s?&\s?(?=\w)", " and ", s)
         for k, v in _SYMBOLS_EN.items():

@@ -20,6 +20,12 @@ output looks suspicious (blacklisted short phrase like "Thank you." / "you", low
 loops, implausible token rate) a Silero pass over the audio must find >= 120 ms of voiced
 speech or the result is ''. (large-v3-turbo's no_speech_prob is ~1e-10 on everything, so it is
 kept only as a secondary signal.) Repeated n-gram loops are collapsed.
+
+Rooms with other people talking (ORT_NOISE_FILTER, on by default; lists and tests in ort.noise):
+the transcription prompt coming back as the transcript ("Transcribe only in English") is dropped
+('prompt_leak'); subtitle credits in en/de/es/fr/ru are stock phrases; and a silence phrase
+("Thank you.", "Danke.") over much more voiced audio than it can account for is babble Whisper
+could not make out, not the user. `STT.filtered` counts final results per reason.
 """
 from __future__ import annotations
 
@@ -35,6 +41,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from . import noise
 from .audio import GPU_GATE, PriorityExecutor, sanitize
 
 log = logging.getLogger("ort.stt")
@@ -436,7 +443,10 @@ class STT:
     """Whisper STT. `await transcribe(pcm16k)` -> text. Thread-safe, GPU calls serialized."""
 
     def __init__(self, model: str = "openai/whisper-large-v3-turbo", device: str = "cuda",
-                 dtype: str = "float16", fast: bool | None = None):
+                 dtype: str = "float16", fast: bool | None = None, noise_filter: bool | None = None):
+        self.noise_filter = (os.environ.get("ORT_NOISE_FILTER", "1").strip().lower() not in ("0", "false", "no", "off")) \
+            if noise_filter is None else bool(noise_filter)
+        self.filtered: dict[str, int] = {}      # final transcripts suppressed, per reason
         self.model_id = model
         self.device = device
         self.dtype_name = dtype
@@ -497,7 +507,7 @@ class STT:
 
     async def transcribe_full(self, pcm16k: np.ndarray, language: str | None = None,
                               prompt: str | None = None, partial: bool = False, priority=None,
-                              stream=None) -> Transcript:
+                              stream=None, leak_prompt: str | None | bool = True) -> Transcript:
         """Like transcribe() but returns the Transcript with language, confidences and timings.
         partial=True uses the faster (slightly less exact) encoder windows.
 
@@ -506,14 +516,18 @@ class STT:
         (any hashable, e.g. StreamingTranscriber.stream_key) groups a session's requests: a
         queued partial of that stream is dropped when a newer partial or a final for it is
         queued, and a running partial stops decoding as soon as a final from anyone is queued.
-        A dropped / pre-empted partial returns Transcript('', filtered='superseded')."""
+        A dropped / pre-empted partial returns Transcript('', filtered='superseded').
+
+        `leak_prompt`: the text a transcript must not simply repeat (prompt-leak guard). Default
+        (True): `prompt`. Callers whose `prompt` also carries earlier transcript of the same
+        utterance pass the client's prompt alone (or None), so a user repeating themselves is kept."""
         prio = _prio(priority, partial)
         x = np.asarray(pcm16k, dtype=np.float32)
         key = ("partial", stream) if stream is not None else None
         if stream is not None and prio < PRIO_PARTIAL:
             self._executor.drop(key)                  # its partials are moot now
         fut = self._executor.submit_prio(
-            prio, self._transcribe_sync, x, language, prompt, True, partial,
+            prio, self._transcribe_sync, x, language, prompt, True, partial, leak_prompt,
             key=key if prio >= PRIO_PARTIAL else None, supersede=prio >= PRIO_PARTIAL and key is not None,
             dropped_result=Transcript("", language, filtered="superseded"))
         return await asyncio.wrap_future(fut)
@@ -554,8 +568,10 @@ class STT:
         return ids, sot_index, detect
 
     def _transcribe_sync(self, x: np.ndarray, language, prompt, use_cache=True,
-                         partial: bool = False) -> Transcript:
+                         partial: bool = False, leak_prompt: str | None | bool = True) -> Transcript:
         self._load()
+        if leak_prompt is True:
+            leak_prompt = prompt
         t0 = time.perf_counter()
         x = np.asarray(x, dtype=np.float32).ravel()
         key = self._key(x, language, prompt) if use_cache else None
@@ -610,8 +626,14 @@ class STT:
             " ".join(t for t in texts if t).strip(), language,
             max(m.no_speech_prob for m in metas), float(np.mean([m.avg_logprob for m in metas])),
             sum(m.tokens for m in metas), 30, raw=" ".join(m.raw for m in metas))
-        r = self._guard(r, energy, len(x) / SR, x)
+        r = self._guard(r, energy, len(x) / SR, x, leak_prompt or None)
         r.ms = (time.perf_counter() - t0) * 1000
+        if r.filtered and not partial:
+            self.filtered[r.filtered] = self.filtered.get(r.filtered, 0) + 1
+            noise.count("stt_" + r.filtered)
+            if log.isEnabledFor(logging.DEBUG):
+                log.debug("transcript %r filtered (%s): logprob %.2f, %.1f s, %s", r.raw, r.filtered,
+                          r.avg_logprob, len(x) / SR, r.timings.get("vad_speech_ms"))
         self.last = r
         return self._remember(key, r)
 
@@ -691,30 +713,41 @@ class STT:
                 "a", "i", "thanks for listening", "thank you for listening", "see you next time", "music",
                 "applause", "silence", "laughter", "subscribe", "please subscribe", "thanks for watching"}
 
-    def _guard(self, r: Transcript, energy: float, dur: float, x: np.ndarray | None = None) -> Transcript:
+    def _guard(self, r: Transcript, energy: float, dur: float, x: np.ndarray | None = None,
+               prompt: str | None = None) -> Transcript:
         """Suppress Whisper's classic hallucinations on silence / noise.
 
         (Note: large-v3-turbo's no_speech_prob is ~0 on everything, so the decisive signal is a
-        Silero check that only runs when the text looks suspicious.)"""
+        Silero check that only runs when the text looks suspicious.)
+
+        `prompt`: the transcription prompt, for the leak check (None: not checked)."""
         text, looped = collapse_repeats(r.text)
         n = _norm(text)
+        nf = getattr(self, "noise_filter", True)
+        classic = n in self._CLASSIC or (nf and noise.stock_phrase(text) == "classic")
         reason = None
         if not n:
             reason = "empty"                                   # '...', '♪', '' etc.
-        elif n in self._ALWAYS_BAD:
+        elif n in self._ALWAYS_BAD or (nf and noise.stock_phrase(text) == "always"):
             reason = "hallucination_phrase"
+        elif nf and prompt and noise.is_prompt_leak(text, prompt):
+            reason = "prompt_leak"                             # the prompt came back as the transcript
         elif r.no_speech_prob > 0.6 and r.avg_logprob < -1.0:
             reason = "no_speech"
         else:
-            suspicious = (n in HALLUCINATIONS or r.avg_logprob < -0.8 or looped
+            suspicious = (n in HALLUCINATIONS or classic or r.avg_logprob < -0.8 or looped
                           or len(n.split()) > 6 * dur + 6)
             if suspicious and x is not None:
                 sp = self.speech_ms(x)
                 r.timings["vad_speech_ms"] = sp
                 if sp < 120:
                     reason = "no_voiced_audio"
-                elif n in HALLUCINATIONS and r.avg_logprob < -0.6 and \
-                        sp < (400 if n in self._CLASSIC else 200):
+                elif (n in HALLUCINATIONS or classic) and r.avg_logprob < -0.6 and \
+                        sp < (400 if classic else 200):
+                    reason = "hallucination_phrase"
+                elif nf and classic and sp > 1500 + 700 * len(n.split()):
+                    # seconds of speech-like audio "transcribed" as a two-word courtesy: babble
+                    # (people talking in the background) that Whisper could not make out
                     reason = "hallucination_phrase"
         if reason:
             r.filtered, r.text = reason, ""
@@ -762,12 +795,18 @@ class StreamingTranscriber:
         try:
             ps = inspect.signature(stt.transcribe_full).parameters
             self._sched = "stream" in ps or any(p.kind is p.VAR_KEYWORD for p in ps.values())
+            self._leak = "leak_prompt" in ps
         except (TypeError, ValueError, AttributeError):
-            self._sched = False
+            self._sched = self._leak = False
         self.reset()
 
     def _kw(self, **kw) -> dict:
-        return kw if self._sched else {}
+        kw = kw if self._sched else {}
+        if self._leak:
+            # the window prompt may end with earlier text of this utterance: only the client's
+            # prompt itself is something a transcript must not repeat
+            kw["leak_prompt"] = self.prompt
+        return kw
 
     def reset(self) -> None:
         self._chunks: list[np.ndarray] = []

@@ -137,8 +137,13 @@ def parse_chunk(obj: dict) -> list[Raw]:
         meta["model"] = obj["model"]
     if meta:
         out.append(Raw("meta", data=meta))
-    for ch in obj.get("choices") or []:
+    choices = obj.get("choices")
+    for ch in choices if isinstance(choices, list) else []:
+        if not isinstance(ch, dict):      # a malformed chunk must not abort an otherwise fine stream
+            continue
         delta = ch.get("delta") or ch.get("message") or {}
+        if not isinstance(delta, dict):
+            delta = {}
         c = delta.get("content")
         if isinstance(c, str) and c:
             out.append(Raw("text", text=c))
@@ -147,26 +152,36 @@ def parse_chunk(obj: dict) -> list[Raw]:
                 if isinstance(part, dict) and part.get("type") in ("text", "output_text"):
                     if part.get("text"):
                         out.append(Raw("text", text=part["text"]))
-        for tc in delta.get("tool_calls") or []:
-            fn = tc.get("function") or {}
+        tcs = delta.get("tool_calls")
+        for tc in tcs if isinstance(tcs, list) else []:
+            if not isinstance(tc, dict):
+                continue
+            fn = tc.get("function")
+            if not isinstance(fn, dict):
+                fn = {}
             args = fn.get("arguments")
             if args is not None and not isinstance(args, str):
                 args = json.dumps(args, ensure_ascii=False)
-            out.append(Raw("tool", index=tc.get("index"), id=tc.get("id") or None,
-                           name=fn.get("name") or None, args=args))
+            idx = tc.get("index")
+            if isinstance(idx, str) and idx.isdigit():
+                idx = int(idx)
+            out.append(Raw("tool", index=idx if isinstance(idx, int) and not isinstance(idx, bool) else None,
+                           id=tc.get("id") if isinstance(tc.get("id"), str) and tc.get("id") else None,
+                           name=fn.get("name") if isinstance(fn.get("name"), str) and fn.get("name") else None,
+                           args=args))
         # legacy function_call
         fc = delta.get("function_call")
-        if fc:
+        if isinstance(fc, dict) and fc:
             a = fc.get("arguments")
             if a is not None and not isinstance(a, str):
                 a = json.dumps(a)
-            out.append(Raw("tool", index=0, name=fc.get("name"), args=a))
+            out.append(Raw("tool", index=0, name=fc.get("name") if isinstance(fc.get("name"), str) else None, args=a))
         fr = ch.get("finish_reason")
         if fr:
             out.append(Raw("finish", text=str(fr), data={"native": ch.get("native_finish_reason")}))
             if fr == "error":
                 out.append(Raw("error", text="provider finished with error"))
-    if obj.get("usage"):
+    if isinstance(obj.get("usage"), dict) and obj["usage"]:
         out.append(Raw("usage", data=obj["usage"]))
     return out
 

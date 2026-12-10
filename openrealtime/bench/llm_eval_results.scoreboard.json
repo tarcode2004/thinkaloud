@@ -1,0 +1,194 @@
+{
+ "version": 1,
+ "updated": 1794242640.593343,
+ "providers": {
+  "io-net": {
+   "ewma_ms": 434.45828821545734,
+   "dev_ms": 46.23485979565092,
+   "n": 35,
+   "err_rate": 0.0,
+   "errors": 0,
+   "consecutive_errors": 0,
+   "cooldown_until": 0.0,
+   "last_ms": 543.9787890063599,
+   "last_error": null,
+   "updated": 1794242640.5928702,
+   "slope_ms_per_1k": null,
+   "reg": [
+    11.824719871191588,
+    10.363008005722268,
+    5553.205404519733,
+    11.25433727212127,
+    5048.944560819276
+   ],
+   "unsupported": {},
+   "cache_hits": 18
+  },
+  "coreweave": {
+   "ewma_ms": 205.23490102356809,
+   "dev_ms": 51.23899706473502,
+   "n": 34,
+   "err_rate": 0.0,
+   "errors": 0,
+   "consecutive_errors": 0,
+   "cooldown_until": 0.0,
+   "last_ms": 304.5228359987959,
+   "last_error": null,
+   "updated": 1794242617.5837054,
+   "slope_ms_per_1k": null,
+   "reg": [
+    11.765999859990856,
+    10.390238820156654,
+    3028.59218939648,
+    11.139474069764422,
+    2798.7440292265483
+   ],
+   "unsupported": {},
+   "cache_hits": 19
+  },
+  "deepinfra": {
+   "ewma_ms": 274.9092967565278,
+   "dev_ms": 146.54105111161948,
+   "n": 32,
+   "err_rate": 0.0,
+   "errors": 0,
+   "consecutive_errors": 0,
+   "cooldown_until": 0.0,
+   "last_ms": 292.662666994147,
+   "last_error": null,
+   "updated": 1794242603.8791316,
+   "slope_ms_per_1k": null,
+   "reg": [
+    11.632797566151767,
+    20.99951943286706,
+    3882.7805611629765,
+    47.31208591802652,
+    7681.950514841033
+   ],
+   "unsupported": {
+    "tool_choice:named": 1794328996.8229332
+   },
+   "cache_hits": 0
+  },
+  "parasail": {
+   "ewma_ms": 337.8712880619238,
+   "dev_ms": 175.6324715121946,
+   "n": 31,
+   "err_rate": 4.733261461045354e-06,
+   "errors": 96,
+   "consecutive_errors": 0,
+   "cooldown_until": 0.0,
+   "last_ms": 632.5199530692771,
+   "last_error": "HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloo",
+   "updated": 1794242585.0146472,
+   "slope_ms_per_1k": null,
+   "reg": [
+    11.557388658860615,
+    10.243452658679796,
+    5443.334376659979,
+    15.528977323222517,
+    5100.05445843446
+   ],
+   "unsupported": {
+    "tool_choice:named": 1794328974.2146156
+   },
+   "cache_hits": 13
+  },
+  "azure": {
+   "ewma_ms": 1370.8259340420366,
+   "dev_ms": 200.5148519089446,
+   "n": 2,
+   "err_rate": 0.1469999999999997,
+   "errors": 95,
+   "consecutive_errors": 0,
+   "cooldown_until": 0.0,
+   "last_ms": 1414.9017250165343,
+   "last_error": "HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloo",
+   "updated": 1794242575.7728307,
+   "slope_ms_per_1k": null,
+   "reg": [
+    1.92,
+    4.40068,
+    2740.36885663867,
+    10.259525720000001,
+    6273.545904022865
+   ],
+   "unsupported": {
+    "tool_choice:named": 1794328956.5485668
+   },
+   "cache_hits": 0
+  },
+  "digitalocean": {
+   "ewma_ms": null,
+   "dev_ms": 0.0,
+   "n": 0,
+   "err_rate": 0.5099999999999997,
+   "errors": 97,
+   "consecutive_errors": 1,
+   "cooldown_until": 1794242589.114893,
+   "last_ms": null,
+   "last_error": "HTTP 429: Provider returned error: deepseek/deepseek-v4-flash is temporarily rate-limited upstream. Please retry shortly, or add your own provider key to use your own limits: https://openrouter.ai/wor",
+   "updated": 1794242569.1148887,
+   "slope_ms_per_1k": null,
+   "reg": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "unsupported": {
+    "tool_choice:named": 1794328956.48818
+   },
+   "cache_hits": 0
+  },
+  "siliconflow": {
+   "ewma_ms": null,
+   "dev_ms": 0.0,
+   "n": 0,
+   "err_rate": 0.22796999999999998,
+   "errors": 4,
+   "consecutive_errors": 0,
+   "cooldown_until": 0.0,
+   "last_ms": null,
+   "last_error": "HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+   "updated": 1794242574.272169,
+   "slope_ms_per_1k": null,
+   "reg": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "unsupported": {
+    "tool_choice:named": 1794328974.2721686
+   },
+   "cache_hits": 0
+  },
+  "baidu": {
+   "ewma_ms": 753.164301805824,
+   "dev_ms": 51.21501126407683,
+   "n": 0,
+   "err_rate": 0.29999999999999954,
+   "errors": 96,
+   "consecutive_errors": 0,
+   "cooldown_until": 0.0,
+   "last_ms": null,
+   "last_error": "HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloo",
+   "updated": 1794242574.3305535,
+   "slope_ms_per_1k": null,
+   "reg": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "unsupported": {
+    "tool_choice:named": 1794328974.330553
+   },
+   "cache_hits": 0
+  }
+ }
+}

@@ -276,6 +276,8 @@ def parse_arguments(text: Any) -> tuple[Any, bool]:
                 if isinstance(v2, (dict, list)):
                     return v2, True
         return v, False
+    except RecursionError:  # absurdly deep nesting: nothing usable in there
+        return {}, True
     except (json.JSONDecodeError, ValueError):
         pass
     m = _FENCE_RE.match(s)
@@ -415,6 +417,50 @@ def coerce_to_schema(v: Any, schema: dict | None) -> Any:
 
 _VALIDATORS: dict[str, Any] = {}
 
+# Where a JSON Schema holds sub-schemas (anything else is data: enum, const, default, examples...).
+_SCHEMA_MAPS = ("properties", "$defs", "definitions", "dependentSchemas")
+_SCHEMA_LISTS = ("allOf", "anyOf", "oneOf", "prefixItems")
+_SCHEMA_SINGLE = ("items", "additionalItems", "additionalProperties", "unevaluatedItems", "unevaluatedProperties",
+                  "contains", "propertyNames", "not", "if", "then", "else", "contentSchema")
+
+
+def strip_regex_keywords(schema: Any, _depth: int = 0) -> Any:
+    """Copy of a client-supplied schema without the keywords that run client-chosen regular
+    expressions (`pattern`, `patternProperties`): Python's backtracking `re` can take minutes on a
+    crafted pattern and validation runs on the event loop. Everything else is kept. Where
+    `patternProperties` is dropped, `additionalProperties` / `unevaluatedProperties` go with it, so
+    properties it would have allowed are not rejected. A property *named* "pattern" is untouched."""
+    if not isinstance(schema, dict):
+        return schema
+    if _depth > 64:
+        return {}
+    out: dict = {}
+    had_pp = "patternProperties" in schema
+    for k, v in schema.items():
+        if k in ("pattern", "patternProperties"):
+            continue
+        if had_pp and k in ("additionalProperties", "unevaluatedProperties"):
+            continue
+        if k in _SCHEMA_MAPS and isinstance(v, dict):
+            out[k] = {n: strip_regex_keywords(sub, _depth + 1) for n, sub in v.items()}
+        elif k in _SCHEMA_LISTS and isinstance(v, list):
+            out[k] = [strip_regex_keywords(sub, _depth + 1) for sub in v]
+        elif k in _SCHEMA_SINGLE:
+            out[k] = [strip_regex_keywords(sub, _depth + 1) for sub in v] if isinstance(v, list) \
+                else strip_regex_keywords(v, _depth + 1)
+        elif k == "dependencies" and isinstance(v, dict):
+            out[k] = {n: strip_regex_keywords(sub, _depth + 1) for n, sub in v.items()}
+        else:
+            out[k] = v
+    return out
+
+
+def _local_registry():
+    """No retrieval: a `$ref` to a URL in a client schema must not make this server fetch it
+    (jsonschema's default registry does, with a blocking urlopen)."""
+    import referencing
+    return referencing.Registry()
+
 
 def schema_errors(v: Any, schema: dict | None) -> list[str]:
     if not isinstance(schema, dict) or not schema:
@@ -423,19 +469,29 @@ def schema_errors(v: Any, schema: dict | None) -> list[str]:
         import jsonschema
     except ImportError:  # pragma: no cover
         return []
-    key = json.dumps(schema, sort_keys=True, default=str)
+    try:
+        key = json.dumps(schema, sort_keys=True, default=str)
+    except (ValueError, RecursionError):
+        return []
     val = _VALIDATORS.get(key)
     if val is None:
         try:
-            cls = jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator)
-            cls.check_schema(schema)
-            val = cls(schema)
+            clean = strip_regex_keywords(schema)
+            cls = jsonschema.validators.validator_for(clean, default=jsonschema.Draft202012Validator)
+            cls.check_schema(clean)
+            val = cls(clean, registry=_local_registry())   # no format_checker: `format` is not asserted
         except Exception:
             val = False  # broken schema: do not validate
+        if len(_VALIDATORS) >= 256:  # schemas come from clients: keep the cache bounded
+            _VALIDATORS.clear()
         _VALIDATORS[key] = val
     if val is False:
         return []
-    errs = sorted(val.iter_errors(v), key=lambda e: list(e.path))
+    try:
+        errs = sorted(val.iter_errors(v), key=lambda e: list(e.path))
+    except Exception:  # e.g. an unresolvable $ref only fails at validation time: treat as unvalidatable
+        _VALIDATORS[key] = False
+        return []
     out = []
     for e in errs[:5]:
         path = "/".join(str(p) for p in e.path)
@@ -443,38 +499,49 @@ def schema_errors(v: Any, schema: dict | None) -> list[str]:
     return out
 
 
-def synthesize_from_schema(schema: dict | None) -> Any:
-    """Minimal instance satisfying the schema's required structure."""
-    if not isinstance(schema, dict):
+def _small_int(v: Any, cap: int) -> int:
+    """Schema-supplied size (minItems / minLength), tolerant of junk and capped."""
+    try:
+        return max(0, min(cap, int(v)))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def synthesize_from_schema(schema: dict | None, _depth: int = 0) -> Any:
+    """Minimal instance satisfying the schema's required structure. Schemas are client input:
+    sizes are capped and odd shapes yield a best effort (the caller validates the result)."""
+    if not isinstance(schema, dict) or _depth > 16:
         return {}
     if "default" in schema:
         return copy.deepcopy(schema["default"])
     if "const" in schema:
         return schema["const"]
-    if schema.get("enum"):
+    if isinstance(schema.get("enum"), list) and schema["enum"]:
         return schema["enum"][0]
     for key in ("anyOf", "oneOf"):
-        if schema.get(key):
-            return synthesize_from_schema(schema[key][0])
+        if isinstance(schema.get(key), list) and schema[key]:
+            return synthesize_from_schema(schema[key][0], _depth + 1)
     types = _types(schema)
     t = types[0] if types else "object"
     if t == "object":
-        props = schema.get("properties") or {}
+        props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
         out = {}
-        for k in schema.get("required") or []:
-            out[k] = synthesize_from_schema(props.get(k, {}))
+        req = schema.get("required")
+        for k in req if isinstance(req, list) else []:
+            if isinstance(k, str):
+                out[k] = synthesize_from_schema(props.get(k, {}), _depth + 1)
         for k, ps in props.items():
             if k not in out and isinstance(ps, dict) and "default" in ps:
                 out[k] = copy.deepcopy(ps["default"])
         return out
     if t == "array":
-        n = int(schema.get("minItems", 0))
-        return [synthesize_from_schema(schema.get("items") or {}) for _ in range(n)]
+        n = _small_int(schema.get("minItems", 0), 64)
+        return [synthesize_from_schema(schema.get("items") or {}, _depth + 1) for _ in range(n)]
     if t == "string":
-        return "x" * int(schema.get("minLength", 0))
+        return "x" * _small_int(schema.get("minLength", 0), 1024)
     if t in ("integer", "number"):
         lo = schema.get("minimum", schema.get("exclusiveMinimum"))
-        if lo is None:
+        if not isinstance(lo, (int, float)) or isinstance(lo, bool):
             return 0
         return lo + (1 if "exclusiveMinimum" in schema and "minimum" not in schema else 0)
     if t == "boolean":
@@ -1734,7 +1801,14 @@ class Harness:
             if not isinstance(v, dict):
                 v, rep = {}, True
             return json.dumps(v, ensure_ascii=False), [], rep
-        return repair_arguments(raw, schema)
+        try:
+            return repair_arguments(raw, schema)
+        except Exception:  # a tool schema odd enough to break coercion: pass the arguments unvalidated
+            log.warning("could not validate arguments of %s against its schema", name, exc_info=True)
+            v, rep = parse_arguments(raw)
+            if not isinstance(v, dict):
+                v, rep = {}, True
+            return json.dumps(v, ensure_ascii=False, default=str), [], rep
 
     # ------------------------------------------------------------------ run
     def prepare(self, messages: list[dict]) -> tuple[list[dict], dict]:
@@ -1836,8 +1910,10 @@ class Harness:
                         elif k == "finish":
                             finish = r.text
                         elif k == "error":
-                            stream_error = r.text
-                            break
+                            # in-stream provider error ({"error": ...} chunk after tokens): same as a
+                            # dropped connection, i.e. retry if nothing was spoken, else 'interrupted'
+                            # (a tool call cut off mid-arguments must not be repaired and executed)
+                            raise _InStreamError(r.text, (r.data or {}).get("code"))
             except Exception as e:  # ProviderError / transport errors / timeouts
                 status = getattr(e, "status", None)
                 started = bool(got_text or acc.calls)
@@ -1980,13 +2056,18 @@ class Harness:
                     if not errs2:
                         args, errs, rep = args2, [], True
             if errs:
-                synth = coerce_to_schema(json.loads(args), self.schemas[c["name"]])
-                base = synthesize_from_schema(self.schemas[c["name"]])
-                if isinstance(base, dict) and isinstance(synth, dict):
-                    base.update({k: v for k, v in synth.items()})
-                    if schema_errors(base, self.schemas[c["name"]]):
-                        base = synthesize_from_schema(self.schemas[c["name"]])
-                if schema_errors(base, self.schemas[c["name"]]):
+                try:
+                    synth = coerce_to_schema(json.loads(args), self.schemas[c["name"]])
+                    base = synthesize_from_schema(self.schemas[c["name"]])
+                    if isinstance(base, dict) and isinstance(synth, dict):
+                        base.update({k: v for k, v in synth.items()})
+                        if schema_errors(base, self.schemas[c["name"]]):
+                            base = synthesize_from_schema(self.schemas[c["name"]])
+                    unusable = bool(schema_errors(base, self.schemas[c["name"]]))
+                except Exception:  # never let one tool's schema fail the whole response
+                    log.warning("could not synthesise arguments for %s", c["name"], exc_info=True)
+                    base, unusable = None, True
+                if unusable:
                     log.warning("dropping tool call %s: cannot produce valid args (%s)",
                                 c["name"], errs)
                     dropped.append(c["name"])
@@ -2053,6 +2134,12 @@ class Harness:
             if c["name"] == name:
                 return c["args"], usage
         return None
+
+
+class _InStreamError(Exception):
+    def __init__(self, message: str, code: Any = None):
+        super().__init__(f"stream error: {message}")
+        self.status = code if isinstance(code, int) and not isinstance(code, bool) else None
 
 
 class _Acc:

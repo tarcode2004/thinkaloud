@@ -24,6 +24,11 @@ from .session import OUT_SR, AudioOutput, Session, _g711_encode
 log = logging.getLogger("ort.ws")
 
 PIECE = OUT_SR // 10   # 100 ms per output_audio.delta
+# Events waiting to be written to one client. Audio is paced to real time, so this only grows when the
+# client has stopped reading; such a connection is dropped instead of buffering without limit.
+OUT_QUEUE_MAX = 5000
+SIDEBAND_MAX = 4           # control sockets (?call_id=) attached to one WebRTC call
+KILL_FLUSH_S = 2.0         # a final `error` event gets this long to be written before the socket is closed
 
 
 class WSAudioOutput(AudioOutput):
@@ -39,6 +44,13 @@ class WSAudioOutput(AudioOutput):
 
     def start(self) -> None:
         self._task = asyncio.get_running_loop().create_task(self._run())
+        self._task.add_done_callback(self._run_done)
+
+    @staticmethod
+    def _run_done(t: asyncio.Task) -> None:
+        # Without this a crash here is silent: no more audio goes out and responses wait for playback forever.
+        if not t.cancelled() and t.exception() is not None:
+            log.error("websocket audio sender crashed", exc_info=t.exception())
 
     def _on_clear(self, hit) -> None:
         # The playout clock now ends where the audio still queued (other responses) ends.
@@ -116,8 +128,19 @@ async def handle_ws(request: web.Request) -> web.StreamResponse:
     await ws.prepare(request)
 
     out_q: asyncio.Queue = asyncio.Queue()
+    handler_task = asyncio.current_task()
+    stalled = False
 
     def listener(ev: dict) -> None:
+        nonlocal stalled
+        if stalled:
+            return
+        if out_q.qsize() >= OUT_QUEUE_MAX:
+            stalled = True
+            log.warning("websocket client is not reading (%d events queued): dropping the connection", out_q.qsize())
+            if handler_task is not None:
+                handler_task.cancel()      # same teardown as a vanished client (see the finally below)
+            return
         out_q.put_nowait(ev)
 
     async def sender() -> None:
@@ -129,36 +152,75 @@ async def handle_ws(request: web.Request) -> web.StreamResponse:
                 await ws.send_str(json.dumps(ev, ensure_ascii=False, separators=(",", ":")))
             except (ConnectionResetError, RuntimeError):
                 return
+            except Exception:   # one unserialisable event must not stop everything after it
+                log.exception("could not send %s", ev.get("type") if isinstance(ev, dict) else type(ev).__name__)
 
     send_task = asyncio.get_running_loop().create_task(sender())
-    owned = True
-    if call_id:
-        # Sideband control channel for an existing WebRTC call.
-        sess = state.calls.get(call_id)
-        if sess is None:
-            await ws.send_str(json.dumps(E.error_event("call_not_found", f"No call with id '{call_id}'")))
-            await ws.close()
-            send_task.cancel()
-            return ws
-        session: Session = sess.session
-        owned = False
-        session.add_listener(listener)
-        listener(E.server_event("session.created", session=session.public_session()))
-    else:
-        if state.at_capacity():
-            await ws.send_str(json.dumps(E.error_event("session_limit_reached", "Too many concurrent sessions", type_="server_error")))
-            await ws.close()
-            send_task.cancel()
-            return ws
-        model = request.query.get("model")
-        session = state.new_session(token, model, transport="websocket", output_factory=lambda s: WSAudioOutput(
-            state.cfg.ws_audio_lead_ms, lambda: s.config["audio"]["output"].get("format")))
-        session.add_listener(listener)
-        session.output.start()
-        session.start()
-        state.track(session)
 
+    async def refuse(ev: dict) -> web.StreamResponse:
+        with contextlib.suppress(Exception):
+            await ws.send_str(json.dumps(ev))
+            await ws.close()
+        send_task.cancel()
+        return ws
+
+    async def kill(code: str, message: str, ws_code: int = 1000, **_kw) -> None:
+        """Server-side end (lifetime, idle, replaced): a final `error` event, then a close frame.
+        The reader loop below sees the close and tears the session down; a peer that takes neither
+        (half-dead connection) is cut off."""
+        nonlocal stalled
+        try:
+            if not stalled:
+                out_q.put_nowait(E.error_event(code, message))
+            stalled = True                      # nothing after the final event
+            out_q.put_nowait(None)
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(asyncio.shield(send_task), KILL_FLUSH_S)
+            await asyncio.wait_for(ws.close(code=ws_code, message=code.encode()), 3)
+        except Exception:
+            pass
+        finally:
+            if handler_task is not None and not handler_task.done():
+                await asyncio.sleep(0.2)        # normally the reader loop has ended by itself by now
+                if not handler_task.done():
+                    handler_task.cancel()
+
+    owned = True
+    slot = None
+    session: Session | None = None
     try:
+        if call_id:
+            # Sideband control channel for an existing WebRTC call.
+            sess = state.calls.get(call_id)
+            if sess is None:
+                return await refuse(E.error_event("call_not_found", f"No call with id '{call_id}'"))
+            if len(sess.session.listeners) > SIDEBAND_MAX:      # the call's own data channel is one listener
+                return await refuse(E.error_event("session_limit_reached", "Too many control connections for this call",
+                                                  type_="server_error"))
+            session = sess.session
+            owned = False
+            session.add_listener(listener)
+            listener(E.server_event("session.created", session=session.public_session()))
+        else:
+            from .server import client_ip
+            slot, refused = state.admit(token, client_ip(request))
+            if slot is None:
+                return await refuse(E.error_event(refused[1], refused[2], type_="server_error"))
+            model = request.query.get("model")
+            try:
+                session = state.new_session(token, model, transport="websocket", output_factory=lambda s: WSAudioOutput(
+                    state.cfg.ws_audio_lead_ms, lambda: s.config["audio"]["output"].get("format")))
+            except Exception as e:   # engine failed to load, bad model name, ...: answer and leave nothing behind
+                log.exception("could not create the session")
+                cfg_err = isinstance(e, E.SessionConfigError)
+                return await refuse(E.error_event(
+                    e.code if cfg_err else "server_error", str(e) if cfg_err else "Could not create the session.",
+                    type_="invalid_request_error" if cfg_err else "server_error"))
+            state.bind(slot, session, kill)
+            session.add_listener(listener)
+            session.output.start()
+            session.start()
+
         async for msg in ws:
             if msg.type == WSMsgType.TEXT:
                 ev, err = E.parse_client_event(msg.data, state.cfg.max_event_bytes)
@@ -172,16 +234,21 @@ async def handle_ws(request: web.Request) -> web.StreamResponse:
                     listener(E.error_event("event_too_large", f"Binary frame of {len(msg.data)} bytes is too large."))
                     continue
                 session.append_input(msg.data, session.config["audio"]["input"].get("format"))
+                await session.throttle_input()
             elif msg.type in (WSMsgType.ERROR, WSMsgType.CLOSE):
                 break
     finally:
-        session.remove_listener(listener)
+        # Every way out (client closed, vanished, cancelled, killed, start-up failure) ends here: the
+        # slot is free again and the session is torn down.
+        state.release(slot)
         out_q.put_nowait(None)
         try:
-            if owned:
-                state.untrack(session)
-                # Shielded so a cancelled handler (client vanished) still tears the session down fully.
-                await asyncio.shield(session.close())
+            if session is not None:
+                session.remove_listener(listener)
+                if owned:
+                    state.untrack(session)
+                    # Shielded so a cancelled handler (client vanished) still tears the session down fully.
+                    await asyncio.shield(session.close())
         finally:
             send_task.cancel()
             with contextlib.suppress(BaseException):

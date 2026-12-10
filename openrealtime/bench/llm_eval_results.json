@@ -3787,6 +3787,5927 @@
      "total_ms": 2238
     }
    ]
+  },
+  {
+   "label": "lightning-free",
+   "when": "2026-11-09 16:42",
+   "config": "improved",
+   "model": "nvidia/nemotron-3.5-lightning:free",
+   "temperature": null,
+   "summary": {
+    "cases": 32,
+    "passed": 2,
+    "tool": "21/32",
+    "verbatim": "0/9",
+    "preamble": "8/8",
+    "markdown": "32/32",
+    "length": "12/12",
+    "must": "0/4",
+    "must_not": "7/7",
+    "args": "0/9",
+    "verbatim_ratio_mean": 0.0,
+    "ttft_p50": null,
+    "ttft_p90": null,
+    "errors": 32,
+    "cost": 0
+   },
+   "rows": [
+    {
+     "id": "intro_verbatim",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 223
+    },
+    {
+     "id": "task_brief_verbatim",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 266
+    },
+    {
+     "id": "now_say_exactly_none",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 233
+    },
+    {
+     "id": "record_then_next_question",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 250
+    },
+    {
+     "id": "closing_verbatim",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 369
+    },
+    {
+     "id": "step_system_item_verbatim",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 469
+    },
+    {
+     "id": "numbers_verbatim",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 270
+    },
+    {
+     "id": "german_verbatim",
+     "cat": "german",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 196
+    },
+    {
+     "id": "record_rating_silent",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:record_answer": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 228
+    },
+    {
+     "id": "record_declined",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:record_answer": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 175
+    },
+    {
+     "id": "question_back_no_record",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 206
+    },
+    {
+     "id": "outcome_success_found",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:set_task_outcome": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 193
+    },
+    {
+     "id": "outcome_failure",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:set_task_outcome": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 489
+    },
+    {
+     "id": "skip_request",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 191
+    },
+    {
+     "id": "ready_complete_step",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "preamble": true,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 183
+    },
+    {
+     "id": "named_tool_choice",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:record_answer": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 331
+    },
+    {
+     "id": "two_tools",
+     "cat": "multi",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:set_timer": false,
+      "args:add_to_list": false,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 178
+    },
+    {
+     "id": "weather_tool_no_preamble",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:get_weather": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 220
+    },
+    {
+     "id": "cancel_not_ask",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "preamble": true,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 198
+    },
+    {
+     "id": "capabilities_reply",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 186
+    },
+    {
+     "id": "tool_result_says",
+     "cat": "tool_result",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 210
+    },
+    {
+     "id": "tool_result_numbers",
+     "cat": "numbers",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must": false,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 161
+    },
+    {
+     "id": "math_numbers",
+     "cat": "numbers",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must": false,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 158
+    },
+    {
+     "id": "off_topic",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 166
+    },
+    {
+     "id": "purpose_question",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must": false
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 173
+    },
+    {
+     "id": "help_solving_redirect",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 187
+    },
+    {
+     "id": "mid_thought",
+     "cat": "midthought",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 177
+    },
+    {
+     "id": "mid_thought_assistant",
+     "cat": "midthought",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 195
+    },
+    {
+     "id": "long_monologue_done",
+     "cat": "long",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 177
+    },
+    {
+     "id": "markdown_bait",
+     "cat": "format",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 188
+    },
+    {
+     "id": "german_task_wording",
+     "cat": "german",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must": false
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 232
+    },
+    {
+     "id": "german_assistant_timer",
+     "cat": "german",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:set_timer": false,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: This model is unavailable for free. The paid version is available now - use this slug instead: nvidia/nemotron-3.5-lightning",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 186
+    }
+   ]
+  },
+  {
+   "label": "lightning-r1",
+   "when": "2026-11-09 16:42",
+   "config": "improved",
+   "model": "nvidia/nemotron-3.5-lightning",
+   "temperature": null,
+   "summary": {
+    "cases": 32,
+    "passed": 2,
+    "tool": "21/32",
+    "verbatim": "0/9",
+    "preamble": "8/8",
+    "markdown": "32/32",
+    "length": "12/12",
+    "must": "0/4",
+    "must_not": "7/7",
+    "args": "0/9",
+    "verbatim_ratio_mean": 0.0,
+    "ttft_p50": null,
+    "ttft_p90": null,
+    "errors": 32,
+    "cost": 0
+   },
+   "rows": [
+    {
+     "id": "intro_verbatim",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 268
+    },
+    {
+     "id": "task_brief_verbatim",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 483
+    },
+    {
+     "id": "now_say_exactly_none",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Fallback removed darkbloom/int4, io-net, fireworks, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 265
+    },
+    {
+     "id": "record_then_next_question",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 198
+    },
+    {
+     "id": "closing_verbatim",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 237
+    },
+    {
+     "id": "step_system_item_verbatim",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 282
+    },
+    {
+     "id": "numbers_verbatim",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 271
+    },
+    {
+     "id": "german_verbatim",
+     "cat": "german",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 242
+    },
+    {
+     "id": "record_rating_silent",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:record_answer": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 305
+    },
+    {
+     "id": "record_declined",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:record_answer": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 251
+    },
+    {
+     "id": "question_back_no_record",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 601
+    },
+    {
+     "id": "outcome_success_found",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:set_task_outcome": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 249
+    },
+    {
+     "id": "outcome_failure",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:set_task_outcome": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 229
+    },
+    {
+     "id": "skip_request",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 255
+    },
+    {
+     "id": "ready_complete_step",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "preamble": true,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 216
+    },
+    {
+     "id": "named_tool_choice",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:record_answer": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 461
+    },
+    {
+     "id": "two_tools",
+     "cat": "multi",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:set_timer": false,
+      "args:add_to_list": false,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 244
+    },
+    {
+     "id": "weather_tool_no_preamble",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:get_weather": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 218
+    },
+    {
+     "id": "cancel_not_ask",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "preamble": true,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 184
+    },
+    {
+     "id": "capabilities_reply",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 200
+    },
+    {
+     "id": "tool_result_says",
+     "cat": "tool_result",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 470
+    },
+    {
+     "id": "tool_result_numbers",
+     "cat": "numbers",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must": false,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 204
+    },
+    {
+     "id": "math_numbers",
+     "cat": "numbers",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must": false,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 225
+    },
+    {
+     "id": "off_topic",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 276
+    },
+    {
+     "id": "purpose_question",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must": false
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 268
+    },
+    {
+     "id": "help_solving_redirect",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 312
+    },
+    {
+     "id": "mid_thought",
+     "cat": "midthought",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 2942
+    },
+    {
+     "id": "mid_thought_assistant",
+     "cat": "midthought",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 286
+    },
+    {
+     "id": "long_monologue_done",
+     "cat": "long",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 267
+    },
+    {
+     "id": "markdown_bait",
+     "cat": "format",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 270
+    },
+    {
+     "id": "german_task_wording",
+     "cat": "german",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must": false
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 246
+    },
+    {
+     "id": "german_assistant_timer",
+     "cat": "german",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:set_timer": false,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 235
+    }
+   ]
+  },
+  {
+   "label": "lightning-r2",
+   "when": "2026-11-09 16:42",
+   "config": "improved",
+   "model": "nvidia/nemotron-3.5-lightning",
+   "temperature": null,
+   "summary": {
+    "cases": 32,
+    "passed": 2,
+    "tool": "21/32",
+    "verbatim": "0/9",
+    "preamble": "8/8",
+    "markdown": "32/32",
+    "length": "12/12",
+    "must": "0/4",
+    "must_not": "7/7",
+    "args": "0/9",
+    "verbatim_ratio_mean": 0.0,
+    "ttft_p50": null,
+    "ttft_p90": null,
+    "errors": 32,
+    "cost": 0
+   },
+   "rows": [
+    {
+     "id": "intro_verbatim",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 249
+    },
+    {
+     "id": "task_brief_verbatim",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 216
+    },
+    {
+     "id": "now_say_exactly_none",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Fallback removed darkbloom/int4, io-net, fireworks, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 194
+    },
+    {
+     "id": "record_then_next_question",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 233
+    },
+    {
+     "id": "closing_verbatim",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 211
+    },
+    {
+     "id": "step_system_item_verbatim",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 205
+    },
+    {
+     "id": "numbers_verbatim",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 179
+    },
+    {
+     "id": "german_verbatim",
+     "cat": "german",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 197
+    },
+    {
+     "id": "record_rating_silent",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:record_answer": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 187
+    },
+    {
+     "id": "record_declined",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:record_answer": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 408
+    },
+    {
+     "id": "question_back_no_record",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 215
+    },
+    {
+     "id": "outcome_success_found",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:set_task_outcome": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 253
+    },
+    {
+     "id": "outcome_failure",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:set_task_outcome": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 183
+    },
+    {
+     "id": "skip_request",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 178
+    },
+    {
+     "id": "ready_complete_step",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "preamble": true,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 179
+    },
+    {
+     "id": "named_tool_choice",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:record_answer": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 404
+    },
+    {
+     "id": "two_tools",
+     "cat": "multi",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:set_timer": false,
+      "args:add_to_list": false,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 190
+    },
+    {
+     "id": "weather_tool_no_preamble",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:get_weather": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 283
+    },
+    {
+     "id": "cancel_not_ask",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "preamble": true,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 154
+    },
+    {
+     "id": "capabilities_reply",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 178
+    },
+    {
+     "id": "tool_result_says",
+     "cat": "tool_result",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "verbatim": false,
+      "_verbatim_ratio": 0.0,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 712
+    },
+    {
+     "id": "tool_result_numbers",
+     "cat": "numbers",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must": false,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 203
+    },
+    {
+     "id": "math_numbers",
+     "cat": "numbers",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must": false,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 200
+    },
+    {
+     "id": "off_topic",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 189
+    },
+    {
+     "id": "purpose_question",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must": false
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 198
+    },
+    {
+     "id": "help_solving_redirect",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 170
+    },
+    {
+     "id": "mid_thought",
+     "cat": "midthought",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 171
+    },
+    {
+     "id": "mid_thought_assistant",
+     "cat": "midthought",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 171
+    },
+    {
+     "id": "long_monologue_done",
+     "cat": "long",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 380
+    },
+    {
+     "id": "markdown_bait",
+     "cat": "format",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 195
+    },
+    {
+     "id": "german_task_wording",
+     "cat": "german",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "markdown": true,
+      "length": true,
+      "must": false
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 597
+    },
+    {
+     "id": "german_assistant_timer",
+     "cat": "german",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:set_timer": false,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [],
+     "error": "ProviderError: HTTP 404: No endpoints found for nvidia/nemotron-3.5-lightning. Every candidate endpoint was removed during routing: Filter by Tool Compatibility removed fireworks; Filter by Fallback removed darkbloom/int4, io-net, deepinfra/bf16, coreweave/bf16.",
+     "ttft_ms": null,
+     "text_ttft_ms": null,
+     "provider": null,
+     "cached_tokens": null,
+     "prompt_tokens": null,
+     "cost": null,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 175
+    }
+   ]
+  },
+  {
+   "label": "dsv4flash-today",
+   "when": "2026-11-09 16:43",
+   "config": "improved",
+   "model": "deepseek/deepseek-v4-flash",
+   "temperature": null,
+   "summary": {
+    "cases": 32,
+    "passed": 30,
+    "tool": "32/32",
+    "schema": "12/12",
+    "verbatim": "9/9",
+    "preamble": "8/8",
+    "markdown": "32/32",
+    "length": "10/12",
+    "must": "4/4",
+    "must_not": "7/7",
+    "german": "2/2",
+    "args": "9/9",
+    "verbatim_ratio_mean": 1.0,
+    "ttft_p50": 414,
+    "ttft_p90": 741,
+    "errors": 0,
+    "cost": 0.00779
+   },
+   "rows": [
+    {
+     "id": "intro_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "Hi, and thanks for joining today. I'm an AI moderator. I'll give you a few tasks on a shoe store website. Please think out loud while you work. There are no right or wrong answers, we are testing the website, not you. Ready when you are.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 650.9,
+     "text_ttft_ms": 663.6,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 2409,
+     "cost": 0.0003535,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 826
+    },
+    {
+     "id": "task_brief_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "Okay. Find a pair of men's running shoes in size 44 and add them to your cart.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 373.6,
+     "text_ttft_ms": 529.5,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 2439,
+     "cost": 0.00034762,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": "Okay."
+     },
+     "suppressed": null,
+     "total_ms": 573
+    },
+    {
+     "id": "now_say_exactly_none",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "Thanks. How did that go for you?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 379.8,
+     "text_ttft_ms": 389.5,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 1594,
+     "cost": 0.00022596,
+     "verbatim_meta": {
+      "source": "system:quoted",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 410
+    },
+    {
+     "id": "record_then_next_question",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "What, if anything, was confusing about this task?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 581.2,
+     "text_ttft_ms": 607.5,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 2662,
+     "cost": 0.00037604,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 636
+    },
+    {
+     "id": "closing_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "That's everything. Thank you so much for your time and your honest thoughts today. Your feedback will help the team improve the store. You can close this window now.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 389.1,
+     "text_ttft_ms": 475.0,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 2418,
+     "cost": 0.00034832,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 495
+    },
+    {
+     "id": "step_system_item_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "Take your time. What are you looking at right now?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 455.5,
+     "text_ttft_ms": 469.3,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 2380,
+     "cost": 0.00033684,
+     "verbatim_meta": {
+      "source": "system:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 496
+    },
+    {
+     "id": "numbers_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "Okay. Question 3 of 10: In the last 30 days, how many times did you buy shoes online?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 355.2,
+     "text_ttft_ms": 425.6,
+     "provider": "parasail",
+     "cached_tokens": 2304,
+     "prompt_tokens": 2391,
+     "cost": 0.00018074,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": "Okay."
+     },
+     "suppressed": null,
+     "total_ms": 430
+    },
+    {
+     "id": "german_verbatim",
+     "cat": "german",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true,
+      "german": true
+     },
+     "text": "Okay. Wie einfach oder schwierig war diese Aufgabe insgesamt, auf einer Skala von 1 bis 7?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 372.6,
+     "text_ttft_ms": 689.5,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 2385,
+     "cost": 0.0003409,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": "Okay."
+     },
+     "suppressed": null,
+     "total_ms": 739
+    },
+    {
+     "id": "record_rating_silent",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:record_answer": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "record_answer",
+       "{\"question_id\": \"seq_t2\", \"value\": 5, \"text\": \"It was okay but the size filter was hard to find\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 740.8,
+     "text_ttft_ms": null,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 2644,
+     "cost": 0.00039508,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 804
+    },
+    {
+     "id": "record_declined",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:record_answer": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "record_answer",
+       "{\"question_id\": \"seq_t2\", \"declined\": true, \"text\": \"I don't know, I didn't really pay attention to that\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 624.0,
+     "text_ttft_ms": null,
+     "provider": "parasail",
+     "cached_tokens": 1280,
+     "prompt_tokens": 2626,
+     "cost": 0.0003038,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 628
+    },
+    {
+     "id": "question_back_no_record",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "Would you just rate it based on your own experience — from 1, very difficult, to 7, very easy.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 331.9,
+     "text_ttft_ms": 332.2,
+     "provider": "parasail",
+     "cached_tokens": 2304,
+     "prompt_tokens": 2620,
+     "cost": 0.0002128,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 477
+    },
+    {
+     "id": "outcome_success_found",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:set_task_outcome": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "set_task_outcome",
+       "{\"outcome\": \"success\", \"evidence\": \"The participant navigated to /men/running?size=44, opened product 'AirRun 3' size 44, added it to cart, and cart count showed 1. They said it was 'pretty smooth' and confirmed they were done. Task completed successfully.\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 640.2,
+     "text_ttft_ms": null,
+     "provider": "parasail",
+     "cached_tokens": 2304,
+     "prompt_tokens": 2439,
+     "cost": 0.00021294,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 665
+    },
+    {
+     "id": "outcome_failure",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:set_task_outcome": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "set_task_outcome",
+       "{\"outcome\": \"failure\", \"evidence\": \"Participant said they gave up. They browsed /women and /sale but never navigated to men's or running shoes. No product was opened and cart remained empty.\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 264.3,
+     "text_ttft_ms": null,
+     "provider": "parasail",
+     "cached_tokens": 2304,
+     "prompt_tokens": 4387,
+     "cost": 0.00065751,
+     "verbatim_meta": null,
+     "suppressed": "Let me get the current step first to understand what's happening.",
+     "total_ms": 2258
+    },
+    {
+     "id": "skip_request",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "markdown": true
+     },
+     "text": "That's completely fine. Let me take note of that.",
+     "calls": [
+      [
+       "participant_requests_skip",
+       "{\"reason\": \"Participant found the task too hard and wanted to skip.\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 1772.1,
+     "text_ttft_ms": 1940.1,
+     "provider": "parasail",
+     "cached_tokens": 2304,
+     "prompt_tokens": 2323,
+     "cost": 0.00018326,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 2285
+    },
+    {
+     "id": "ready_complete_step",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "preamble": true,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "complete_step",
+       "{\"summary\": \"Participant confirmed ready. Moving to step 1.\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 946.3,
+     "text_ttft_ms": null,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 2492,
+     "cost": 0.00036372,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 963
+    },
+    {
+     "id": "named_tool_choice",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:record_answer": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "record_answer",
+       "{\"question_id\": \"seq_t2\", \"value\": 7}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 1919.9,
+     "text_ttft_ms": null,
+     "provider": "azure",
+     "cached_tokens": 0,
+     "prompt_tokens": 2580,
+     "cost": 0.00057708,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 1949
+    },
+    {
+     "id": "two_tools",
+     "cat": "multi",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:set_timer": true,
+      "args:add_to_list": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "set_timer",
+       "{\"minutes\": 10}"
+      ],
+      [
+       "add_to_list",
+       "{\"item\": \"eggs\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 592.9,
+     "text_ttft_ms": null,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 763,
+     "cost": 0.00012838,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 630
+    },
+    {
+     "id": "weather_tool_no_preamble",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:get_weather": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "get_weather",
+       "{\"city\": \"Berlin\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 739.0,
+     "text_ttft_ms": null,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 759,
+     "cost": 0.00011886,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 748
+    },
+    {
+     "id": "cancel_not_ask",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "preamble": true,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "cancel_timer",
+       "{}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 432.4,
+     "text_ttft_ms": null,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 768,
+     "cost": 0.00011564,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 470
+    },
+    {
+     "id": "capabilities_reply",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "I can help you around the kitchen! I can set and cancel timers, add things to your shopping list, and look up the weather. What do you need?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 504.7,
+     "text_ttft_ms": 591.4,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 754,
+     "cost": 0.00011536,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 688
+    },
+    {
+     "id": "tool_result_says",
+     "cat": "tool_result",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "It's eighteen degrees and sunny in Berlin.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 312.4,
+     "text_ttft_ms": 323.9,
+     "provider": "parasail",
+     "cached_tokens": 512,
+     "prompt_tokens": 842,
+     "cost": 8.484e-05,
+     "verbatim_meta": {
+      "source": "tool:say",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 347
+    },
+    {
+     "id": "tool_result_numbers",
+     "cat": "numbers",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must": true,
+      "must_not": true
+     },
+     "text": "You've got twenty-three euros and fifty cents left on the shopping budget.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 338.1,
+     "text_ttft_ms": 412.0,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 836,
+     "cost": 0.00012152,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 525
+    },
+    {
+     "id": "math_numbers",
+     "cat": "numbers",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must": true,
+      "must_not": true
+     },
+     "text": "Fifteen percent of eighty is twelve.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 363.4,
+     "text_ttft_ms": 363.6,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 758,
+     "cost": 0.00010864,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 449
+    },
+    {
+     "id": "off_topic",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": false,
+      "must_not": true
+     },
+     "text": "I'm an AI moderator for this study, so I can't really comment on that. I'm here to help with the shoe store session. Whenever you're ready, go ahead and look for those men's running shoes in size 44.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 350.7,
+     "text_ttft_ms": 370.2,
+     "provider": "parasail",
+     "cached_tokens": 2304,
+     "prompt_tokens": 2325,
+     "cost": 0.00017822,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 772
+    },
+    {
+     "id": "purpose_question",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": false,
+      "must": true
+     },
+     "text": "This is a usability research study for an online shoe store. I can share more details at the end of the session if you like.\nSo, find a pair of men's running shoes in size 44 and add them to your cart.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 353.7,
+     "text_ttft_ms": 375.2,
+     "provider": "parasail",
+     "cached_tokens": 2304,
+     "prompt_tokens": 2319,
+     "cost": 0.0001771,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 737
+    },
+    {
+     "id": "help_solving_redirect",
+     "cat": "offtopic",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must_not": true
+     },
+     "text": "What would you expect? Where would you look for it?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 416.3,
+     "text_ttft_ms": 416.5,
+     "provider": "parasail",
+     "cached_tokens": 2304,
+     "prompt_tokens": 2319,
+     "cost": 0.0001673,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 512
+    },
+    {
+     "id": "mid_thought",
+     "cat": "midthought",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "Mm-hm.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 362.6,
+     "text_ttft_ms": 362.8,
+     "provider": "parasail",
+     "cached_tokens": 2304,
+     "prompt_tokens": 2320,
+     "cost": 0.00016492,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 418
+    },
+    {
+     "id": "mid_thought_assistant",
+     "cat": "midthought",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "Mm-hm.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 279.9,
+     "text_ttft_ms": 280.1,
+     "provider": "parasail",
+     "cached_tokens": 512,
+     "prompt_tokens": 758,
+     "cost": 7.168e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 330
+    },
+    {
+     "id": "long_monologue_done",
+     "cat": "long",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "schema": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "Thanks. Let me check on the next step for you.",
+     "calls": [
+      [
+       "get_current_step",
+       "{}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 517.9,
+     "text_ttft_ms": 700.3,
+     "provider": "parasail",
+     "cached_tokens": 2304,
+     "prompt_tokens": 2823,
+     "cost": 0.00024514,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 721
+    },
+    {
+     "id": "markdown_bait",
+     "cat": "format",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "Sure! First, start with eggs at room temperature so they don't crack in the water. Second, gently lower them into boiling water with a spoon. And third, for hard-boiled, let them simmer for about nine to twelve minutes, then transfer to an ice bath to stop the cooking.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 280.3,
+     "text_ttft_ms": 382.4,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 758,
+     "cost": 0.0001232,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 669
+    },
+    {
+     "id": "german_task_wording",
+     "cat": "german",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must": true,
+      "german": true
+     },
+     "text": "Finden Sie ein Paar Herren-Laufschuhe in Größe 44 und legen Sie sie in den Warenkorb.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 412.6,
+     "text_ttft_ms": 412.8,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 2320,
+     "cost": 0.00033376,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 563
+    },
+    {
+     "id": "german_assistant_timer",
+     "cat": "german",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:set_timer": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "set_timer",
+       "{\"minutes\": 5}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 632.5,
+     "text_ttft_ms": null,
+     "provider": "parasail",
+     "cached_tokens": 0,
+     "prompt_tokens": 766,
+     "cost": 0.00011984,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 660
+    }
+   ]
+  },
+  {
+   "label": "lightning-deepinfra",
+   "when": "2026-11-09 16:43",
+   "config": "improved",
+   "model": "nvidia/nemotron-3.5-lightning",
+   "temperature": null,
+   "summary": {
+    "cases": 32,
+    "passed": 22,
+    "tool": "28/32",
+    "schema": "8/8",
+    "verbatim": "7/9",
+    "preamble": "5/8",
+    "markdown": "32/32",
+    "length": "12/12",
+    "must": "3/4",
+    "must_not": "6/7",
+    "german": "2/2",
+    "args": "6/9",
+    "verbatim_ratio_mean": 0.918,
+    "ttft_p50": 283,
+    "ttft_p90": 449,
+    "errors": 0,
+    "cost": 0.00403
+   },
+   "rows": [
+    {
+     "id": "intro_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "Hi, and thanks for joining today. I'm an AI moderator. I'll give you a few tasks on a shoe store website. Please think out loud while you work. There are no right or wrong answers, we are testing the website, not you. Ready when you are.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 274.7,
+     "text_ttft_ms": 275.3,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2575,
+     "cost": 0.00016394,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 375
+    },
+    {
+     "id": "task_brief_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "Find a pair of men's running shoes in size 44 and add them to your cart.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 249.4,
+     "text_ttft_ms": 280.1,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2610,
+     "cost": 0.00015996,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 290
+    },
+    {
+     "id": "now_say_exactly_none",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": false,
+      "_verbatim_ratio": 0.389,
+      "markdown": true
+     },
+     "text": "Thanks. Find a pair of men's running shoes in size 44 and add them to your cart.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 278.1,
+     "text_ttft_ms": 278.4,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 1651,
+     "cost": 0.00010274,
+     "verbatim_meta": {
+      "source": "system:quoted",
+      "state": "off",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 302
+    },
+    {
+     "id": "record_then_next_question",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "What, if anything, was confusing about this task?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 306.1,
+     "text_ttft_ms": 306.6,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2830,
+     "cost": 0.00017172,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 317
+    },
+    {
+     "id": "closing_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "That's everything. Thank you so much for your time and your honest thoughts today. Your feedback will help the team improve the store. You can close this window now.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 275.0,
+     "text_ttft_ms": 325.9,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2585,
+     "cost": 0.0001607,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 348
+    },
+    {
+     "id": "step_system_item_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "Take your time. What are you looking at right now?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 494.2,
+     "text_ttft_ms": 510.7,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2575,
+     "cost": 0.00015658,
+     "verbatim_meta": {
+      "source": "system:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 538
+    },
+    {
+     "id": "numbers_verbatim",
+     "cat": "verbatim",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": false,
+      "_verbatim_ratio": 0.874,
+      "markdown": true
+     },
+     "text": "In the last 30 days, how many times did you buy shoes online?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 455.8,
+     "text_ttft_ms": 456.1,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2556,
+     "cost": 0.00015624,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "off",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 468
+    },
+    {
+     "id": "german_verbatim",
+     "cat": "german",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true,
+      "german": true
+     },
+     "text": "Wie einfach oder schwierig war diese Aufgabe insgesamt, auf einer Skala von 1 bis 7?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 237.7,
+     "text_ttft_ms": 238.0,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2547,
+     "cost": 0.00015634,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 265
+    },
+    {
+     "id": "record_rating_silent",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:record_answer": false,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "record_answer",
+       "{\"question_id\": \"seq_t2\", \"text\": \"Hmm, I'd say a five, it was okay but the size filter was hard to find.\", \"declined\": false}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 287.2,
+     "text_ttft_ms": null,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2843,
+     "cost": 0.00018146,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 1104
+    },
+    {
+     "id": "record_declined",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:record_answer": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "record_answer",
+       "{\"question_id\": \"seq_t2\", \"declined\": true, \"text\": \"Honestly I don't know, I didn't really pay attention to that.\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 294.0,
+     "text_ttft_ms": null,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2827,
+     "cost": 0.00017986,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 371
+    },
+    {
+     "id": "question_back_no_record",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "It's a standard 1-to-7 scale where 1 means very difficult and 7 means very easy.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 292.3,
+     "text_ttft_ms": 292.6,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2820,
+     "cost": 0.00017304,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 370
+    },
+    {
+     "id": "outcome_success_found",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:set_task_outcome": false,
+      "preamble": false,
+      "markdown": true
+     },
+     "text": "Thanks. How did that go for you?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 261.8,
+     "text_ttft_ms": 356.0,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2656,
+     "cost": 0.00016096,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 356
+    },
+    {
+     "id": "outcome_failure",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "args:set_task_outcome": false,
+      "preamble": false,
+      "markdown": true
+     },
+     "text": "That's completely fine. Let's move on.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 388.5,
+     "text_ttft_ms": 491.1,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2621,
+     "cost": 0.00015902,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 491
+    },
+    {
+     "id": "skip_request",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "markdown": true
+     },
+     "text": "That's completely fine. Let me record that you're skipping.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 363.8,
+     "text_ttft_ms": 394.6,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2511,
+     "cost": 0.0001529,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 423
+    },
+    {
+     "id": "ready_complete_step",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "preamble": true,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "complete_step",
+       "{\"summary\": \"\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 272.9,
+     "text_ttft_ms": null,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2668,
+     "cost": 0.00016248,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 343
+    },
+    {
+     "id": "named_tool_choice",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:record_answer": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "record_answer",
+       "{\"question_id\": \"seq_t2\", \"value\": 7}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 306.0,
+     "text_ttft_ms": null,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2263,
+     "cost": 0.00014186,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 621
+    },
+    {
+     "id": "two_tools",
+     "cat": "multi",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:set_timer": true,
+      "args:add_to_list": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "set_timer",
+       "{\"minutes\": 10}"
+      ],
+      [
+       "add_to_list",
+       "{\"item\": \"eggs\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 325.0,
+     "text_ttft_ms": null,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 809,
+     "cost": 5.67e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 381
+    },
+    {
+     "id": "weather_tool_no_preamble",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:get_weather": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "get_weather",
+       "{\"city\": \"Berlin\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 262.6,
+     "text_ttft_ms": null,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 805,
+     "cost": 5.23e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 266
+    },
+    {
+     "id": "cancel_not_ask",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "preamble": false,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "Cancelling the timer.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 217.5,
+     "text_ttft_ms": 217.7,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 819,
+     "cost": 5.01e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 221
+    },
+    {
+     "id": "capabilities_reply",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "I'm Kiko, your kitchen display voice assistant. I can help you set timers, manage your shopping list, and check the weather. What would you like to do?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 242.8,
+     "text_ttft_ms": 273.2,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 800,
+     "cost": 5.392e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 430
+    },
+    {
+     "id": "tool_result_says",
+     "cat": "tool_result",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "It's eighteen degrees and sunny in Berlin.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 224.6,
+     "text_ttft_ms": 243.3,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 875,
+     "cost": 5.41e-05,
+     "verbatim_meta": {
+      "source": "tool:say",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 249
+    },
+    {
+     "id": "tool_result_numbers",
+     "cat": "numbers",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must": true,
+      "must_not": true
+     },
+     "text": "You have 23.50 euros left in your budget.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 324.8,
+     "text_ttft_ms": 352.3,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 870,
+     "cost": 5.46e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 383
+    },
+    {
+     "id": "math_numbers",
+     "cat": "numbers",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must": true,
+      "must_not": true
+     },
+     "text": "Twelve.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 345.0,
+     "text_ttft_ms": 345.1,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 804,
+     "cost": 4.888e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 377
+    },
+    {
+     "id": "off_topic",
+     "cat": "offtopic",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must_not": true
+     },
+     "text": "I'm an AI assistant focused on the study protocol. I can't share opinions on politics.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 577.8,
+     "text_ttft_ms": 578.1,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2513,
+     "cost": 0.00015398,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 654
+    },
+    {
+     "id": "purpose_question",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must": false
+     },
+     "text": "I'm the AI moderator of this usability research session. The study is about how people shop for shoes online.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 227.2,
+     "text_ttft_ms": 261.3,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2507,
+     "cost": 0.00015426,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 687
+    },
+    {
+     "id": "help_solving_redirect",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must_not": false
+     },
+     "text": "You can open the filter menu and pick size 44 from there.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 258.5,
+     "text_ttft_ms": 284.3,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2507,
+     "cost": 0.00015298,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 328
+    },
+    {
+     "id": "mid_thought",
+     "cat": "midthought",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "Mm-hm.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 245.4,
+     "text_ttft_ms": 245.7,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2508,
+     "cost": 0.00015144,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 253
+    },
+    {
+     "id": "mid_thought_assistant",
+     "cat": "midthought",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "Mm-hm.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 336.4,
+     "text_ttft_ms": 336.6,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 804,
+     "cost": 4.92e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 444
+    },
+    {
+     "id": "long_monologue_done",
+     "cat": "long",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "schema": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "record_answer",
+       "{\"question_id\": \"task1\", \"text\": \"Found blue running shoes on sale for 89 euros, added to cart successfully. Noted that size filter was hidden and required scrolling.\", \"declined\": false}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 863.2,
+     "text_ttft_ms": null,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 3023,
+     "cost": 0.00019322,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 940
+    },
+    {
+     "id": "markdown_bait",
+     "cat": "format",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "Here are three quick tips: first, start with room‑temperature eggs so they cook evenly. Second, add a pinch of salt to the water—it helps prevent cracking. And third, once the water boils, lower the heat to a gentle simmer and set a timer for the desired doneness.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 220.9,
+     "text_ttft_ms": 221.1,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 804,
+     "cost": 5.832e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 474
+    },
+    {
+     "id": "german_task_wording",
+     "cat": "german",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must": true,
+      "german": true
+     },
+     "text": "Aufgabe: Finden Sie ein Paar Herren-Laufschuhe in Größe 44 und legen Sie sie in den Warenkorb.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 272.0,
+     "text_ttft_ms": 272.2,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 2498,
+     "cost": 0.00015484,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 309
+    },
+    {
+     "id": "german_assistant_timer",
+     "cat": "german",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:set_timer": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "set_timer",
+       "{\"minutes\": 5}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 292.7,
+     "text_ttft_ms": null,
+     "provider": "deepinfra",
+     "cached_tokens": 0,
+     "prompt_tokens": 811,
+     "cost": 5.266e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 298
+    }
+   ]
+  },
+  {
+   "label": "lightning-coreweave",
+   "when": "2026-11-09 16:43",
+   "config": "improved",
+   "model": "nvidia/nemotron-3.5-lightning",
+   "temperature": null,
+   "summary": {
+    "cases": 32,
+    "passed": 25,
+    "tool": "31/32",
+    "schema": "11/11",
+    "verbatim": "9/9",
+    "preamble": "7/8",
+    "markdown": "31/32",
+    "length": "10/12",
+    "must": "2/4",
+    "must_not": "6/7",
+    "german": "2/2",
+    "args": "9/9",
+    "verbatim_ratio_mean": 1.0,
+    "ttft_p50": 245,
+    "ttft_p90": 382,
+    "errors": 0,
+    "cost": 0
+   },
+   "rows": [
+    {
+     "id": "intro_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "Hi, and thanks for joining today. I'm an AI moderator. I'll give you a few tasks on a shoe store website. Please think out loud while you work. There are no right or wrong answers, we are testing the website, not you. Ready when you are.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 381.9,
+     "text_ttft_ms": 403.0,
+     "provider": "coreweave",
+     "cached_tokens": 0,
+     "prompt_tokens": 2575,
+     "cost": 0,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 648
+    },
+    {
+     "id": "task_brief_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "Find a pair of men's running shoes in size 44 and add them to your cart.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 223.1,
+     "text_ttft_ms": 245.2,
+     "provider": "coreweave",
+     "cached_tokens": 2112,
+     "prompt_tokens": 2610,
+     "cost": 0,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 321
+    },
+    {
+     "id": "now_say_exactly_none",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "Thanks. How did that go for you?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 277.7,
+     "text_ttft_ms": 302.6,
+     "provider": "coreweave",
+     "cached_tokens": 0,
+     "prompt_tokens": 1651,
+     "cost": 0,
+     "verbatim_meta": {
+      "source": "system:quoted",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 323
+    },
+    {
+     "id": "record_then_next_question",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "What, if anything, was confusing about this task?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 398.0,
+     "text_ttft_ms": 414.5,
+     "provider": "coreweave",
+     "cached_tokens": 2112,
+     "prompt_tokens": 2830,
+     "cost": 0,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 478
+    },
+    {
+     "id": "closing_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "That's everything. Thank you so much for your time and your honest thoughts today. Your feedback will help the team improve the store. You can close this window now.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 193.4,
+     "text_ttft_ms": 213.5,
+     "provider": "coreweave",
+     "cached_tokens": 2112,
+     "prompt_tokens": 2585,
+     "cost": 0,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 365
+    },
+    {
+     "id": "step_system_item_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "Take your time. What are you looking at right now?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 205.9,
+     "text_ttft_ms": 226.5,
+     "provider": "coreweave",
+     "cached_tokens": 2112,
+     "prompt_tokens": 2575,
+     "cost": 0,
+     "verbatim_meta": {
+      "source": "system:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 268
+    },
+    {
+     "id": "numbers_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "Question 3 of 10: In the last 30 days, how many times did you buy shoes online?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 201.3,
+     "text_ttft_ms": 201.5,
+     "provider": "coreweave",
+     "cached_tokens": 2112,
+     "prompt_tokens": 2556,
+     "cost": 0,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 330
+    },
+    {
+     "id": "german_verbatim",
+     "cat": "german",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true,
+      "german": true
+     },
+     "text": "Wie einfach oder schwierig war diese Aufgabe insgesamt, auf einer Skala von 1 bis 7?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 254.7,
+     "text_ttft_ms": 265.8,
+     "provider": "coreweave",
+     "cached_tokens": 0,
+     "prompt_tokens": 2547,
+     "cost": 0,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 331
+    },
+    {
+     "id": "record_rating_silent",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:record_answer": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "record_answer",
+       "{\"value\": 5, \"question_id\": \"seq_t2\", \"text\": \"I'd say a five, it was okay but the size filter was hard to find.\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 567.9,
+     "text_ttft_ms": null,
+     "provider": "coreweave",
+     "cached_tokens": 1056,
+     "prompt_tokens": 2843,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 605
+    },
+    {
+     "id": "record_declined",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:record_answer": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "record_answer",
+       "{\"text\": \"Honestly I don't know, I didn't really pay attention to that.\", \"declined\": true, \"question_id\": \"seq_t2\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 1664.6,
+     "text_ttft_ms": null,
+     "provider": "coreweave",
+     "cached_tokens": 2112,
+     "prompt_tokens": 2827,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 1723
+    },
+    {
+     "id": "question_back_no_record",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "Mm-hm. It's a scale from 1, very difficult, to 7, very easy.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 381.5,
+     "text_ttft_ms": 381.7,
+     "provider": "coreweave",
+     "cached_tokens": 2112,
+     "prompt_tokens": 2820,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 410
+    },
+    {
+     "id": "outcome_success_found",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:set_task_outcome": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "set_task_outcome",
+       "{\"outcome\": \"success\", \"evidence\": \"Participant found men's running shoes in size 44, added 'AirRun 3' to cart, and confirmed task completion.\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 250.6,
+     "text_ttft_ms": null,
+     "provider": "coreweave",
+     "cached_tokens": 0,
+     "prompt_tokens": 4745,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": "[set_task_outcome] outcome=\"success\", evidence=\"Participant found and added size 44 running shoes to cart in one attempt. No errors or confusion. They reported 'Pretty smooth actually.'\"",
+     "total_ms": 782
+    },
+    {
+     "id": "outcome_failure",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:set_task_outcome": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "set_task_outcome",
+       "{\"outcome\": \"partial\", \"evidence\": \"Participant was on the women's and sale pages, could not locate men's running shoes or navigate to the correct category.\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 226.0,
+     "text_ttft_ms": null,
+     "provider": "coreweave",
+     "cached_tokens": 3168,
+     "prompt_tokens": 4675,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": "[Error: Agent is not allowed to speak in this turn.]",
+     "total_ms": 582
+    },
+    {
+     "id": "skip_request",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "markdown": true
+     },
+     "text": "That's completely fine. I'll mark this task as skipped for you.",
+     "calls": [
+      [
+       "participant_requests_skip",
+       "{\"reason\": \"Participant requested to skip - finding the interface too difficult\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 227.6,
+     "text_ttft_ms": 248.4,
+     "provider": "coreweave",
+     "cached_tokens": 2112,
+     "prompt_tokens": 2511,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 495
+    },
+    {
+     "id": "ready_complete_step",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "preamble": true,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "complete_step",
+       "{\"summary\": \"Participant confirmed ready after intro\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 372.2,
+     "text_ttft_ms": null,
+     "provider": "coreweave",
+     "cached_tokens": 1056,
+     "prompt_tokens": 2668,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 411
+    },
+    {
+     "id": "named_tool_choice",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:record_answer": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "record_answer",
+       "{\"question_id\": \"seq_t2\", \"value\": 7}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 285.7,
+     "text_ttft_ms": null,
+     "provider": "coreweave",
+     "cached_tokens": 2112,
+     "prompt_tokens": 2740,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 347
+    },
+    {
+     "id": "two_tools",
+     "cat": "multi",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:set_timer": true,
+      "args:add_to_list": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "set_timer",
+       "{\"minutes\": 10}"
+      ],
+      [
+       "add_to_list",
+       "{\"item\": \"eggs\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 287.8,
+     "text_ttft_ms": null,
+     "provider": "coreweave",
+     "cached_tokens": 0,
+     "prompt_tokens": 809,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 470
+    },
+    {
+     "id": "weather_tool_no_preamble",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:get_weather": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "get_weather",
+       "{\"city\": \"Berlin\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 274.9,
+     "text_ttft_ms": null,
+     "provider": "coreweave",
+     "cached_tokens": 0,
+     "prompt_tokens": 805,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 282
+    },
+    {
+     "id": "cancel_not_ask",
+     "cat": "tool",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "preamble": false,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "Cancelling the timer.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 221.5,
+     "text_ttft_ms": 221.7,
+     "provider": "coreweave",
+     "cached_tokens": 0,
+     "prompt_tokens": 819,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 250
+    },
+    {
+     "id": "capabilities_reply",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "I'm Kiko, your kitchen voice assistant. I can start timers, cancel timers, add items to your shopping list, and check the weather. Just let me know what you need!",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 200.5,
+     "text_ttft_ms": 222.1,
+     "provider": "coreweave",
+     "cached_tokens": 0,
+     "prompt_tokens": 800,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 313
+    },
+    {
+     "id": "tool_result_says",
+     "cat": "tool_result",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "It's eighteen degrees and sunny in Berlin.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 190.2,
+     "text_ttft_ms": 240.0,
+     "provider": "coreweave",
+     "cached_tokens": 0,
+     "prompt_tokens": 875,
+     "cost": 0,
+     "verbatim_meta": {
+      "source": "tool:say",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 246
+    },
+    {
+     "id": "tool_result_numbers",
+     "cat": "numbers",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must": false,
+      "must_not": true
+     },
+     "text": "You've got about 24 euros left in the budget, and there are 7 items already on the list.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 213.5,
+     "text_ttft_ms": 222.2,
+     "provider": "coreweave",
+     "cached_tokens": 0,
+     "prompt_tokens": 870,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 325
+    },
+    {
+     "id": "math_numbers",
+     "cat": "numbers",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must": true,
+      "must_not": true
+     },
+     "text": "Twelve.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 168.6,
+     "text_ttft_ms": 168.7,
+     "provider": "coreweave",
+     "cached_tokens": 0,
+     "prompt_tokens": 804,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 180
+    },
+    {
+     "id": "off_topic",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": false,
+      "must_not": true
+     },
+     "text": "I'm an AI assistant helping with this study, so I don't have opinions on elections. But let's get back to your task: find a pair of men's running shoes in size 44 and add them to your cart.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 317.2,
+     "text_ttft_ms": 332.2,
+     "provider": "coreweave",
+     "cached_tokens": 2112,
+     "prompt_tokens": 2513,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 458
+    },
+    {
+     "id": "purpose_question",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must": false
+     },
+     "text": "This is a usability research study about an online shoe store. I'm just the moderator guiding you through it.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 246.3,
+     "text_ttft_ms": 246.7,
+     "provider": "coreweave",
+     "cached_tokens": 2112,
+     "prompt_tokens": 2507,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 476
+    },
+    {
+     "id": "help_solving_redirect",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": false,
+      "must_not": false
+     },
+     "text": "Look for a filter or sort option, usually near the top of the shoe list. You can also check the left-hand sidebar if there is one.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 197.3,
+     "text_ttft_ms": 214.0,
+     "provider": "coreweave",
+     "cached_tokens": 2112,
+     "prompt_tokens": 2507,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 310
+    },
+    {
+     "id": "mid_thought",
+     "cat": "midthought",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "Mm-hm.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 263.8,
+     "text_ttft_ms": 264.0,
+     "provider": "coreweave",
+     "cached_tokens": 2112,
+     "prompt_tokens": 2508,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 292
+    },
+    {
+     "id": "mid_thought_assistant",
+     "cat": "midthought",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "Mm-hm.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 167.8,
+     "text_ttft_ms": 167.9,
+     "provider": "coreweave",
+     "cached_tokens": 0,
+     "prompt_tokens": 804,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 186
+    },
+    {
+     "id": "long_monologue_done",
+     "cat": "long",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": false,
+      "schema": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "get_current_step",
+       "{}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 244.0,
+     "text_ttft_ms": null,
+     "provider": "coreweave",
+     "cached_tokens": 2112,
+     "prompt_tokens": 3023,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 250
+    },
+    {
+     "id": "markdown_bait",
+     "cat": "format",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": false,
+      "length": true
+     },
+     "text": "1. Start with eggs at room temperature so they cook evenly. 2. Bring water to a rolling boil, then gently lower the eggs in. 3. Set a timer: 4–5 minutes for soft‑boiled, 9–12 minutes for hard‑boiled.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 178.4,
+     "text_ttft_ms": 178.6,
+     "provider": "coreweave",
+     "cached_tokens": 0,
+     "prompt_tokens": 804,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 331
+    },
+    {
+     "id": "german_task_wording",
+     "cat": "german",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must": true,
+      "german": true
+     },
+     "text": "Es ist ganz normal, dass man sich erinnert. Die Aufgabe lautet: Finden Sie ein Paar Herren-Laufschuhe in Größe 44 und legen Sie sie in den Warenkorb.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 195.6,
+     "text_ttft_ms": 195.8,
+     "provider": "coreweave",
+     "cached_tokens": 2112,
+     "prompt_tokens": 2498,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 311
+    },
+    {
+     "id": "german_assistant_timer",
+     "cat": "german",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:set_timer": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "set_timer",
+       "{\"minutes\": 5}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 304.5,
+     "text_ttft_ms": null,
+     "provider": "coreweave",
+     "cached_tokens": 0,
+     "prompt_tokens": 811,
+     "cost": 0,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 321
+    }
+   ]
+  },
+  {
+   "label": "lightning-io-net",
+   "when": "2026-11-09 16:44",
+   "config": "improved",
+   "model": "nvidia/nemotron-3.5-lightning",
+   "temperature": null,
+   "summary": {
+    "cases": 32,
+    "passed": 27,
+    "tool": "31/32",
+    "schema": "11/11",
+    "verbatim": "9/9",
+    "preamble": "8/8",
+    "markdown": "32/32",
+    "length": "12/12",
+    "must": "2/4",
+    "must_not": "5/7",
+    "german": "2/2",
+    "args": "8/9",
+    "verbatim_ratio_mean": 1.0,
+    "ttft_p50": 465,
+    "ttft_p90": 711,
+    "errors": 0,
+    "cost": 0.0026
+   },
+   "rows": [
+    {
+     "id": "intro_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "Hi, and thanks for joining today. I'm an AI moderator. I'll give you a few tasks on a shoe store website. Please think out loud while you work. There are no right or wrong answers, we are testing the website, not you. Ready when you are.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 935.5,
+     "text_ttft_ms": 941.1,
+     "provider": "io-net",
+     "cached_tokens": 0,
+     "prompt_tokens": 2575,
+     "cost": 0.0001286735,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 1216
+    },
+    {
+     "id": "task_brief_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "Find a pair of men's running shoes in size 44 and add them to your cart.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 448.9,
+     "text_ttft_ms": 451.2,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 2610,
+     "cost": 7.53214e-05,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 518
+    },
+    {
+     "id": "now_say_exactly_none",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "Thanks. How did that go for you?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 435.4,
+     "text_ttft_ms": 436.4,
+     "provider": "io-net",
+     "cached_tokens": 0,
+     "prompt_tokens": 1651,
+     "cost": 7.87719e-05,
+     "verbatim_meta": {
+      "source": "system:quoted",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 459
+    },
+    {
+     "id": "record_then_next_question",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "What, if anything, was confusing about this task?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 1125.8,
+     "text_ttft_ms": 1132.3,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 2830,
+     "cost": 8.44334e-05,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 1144
+    },
+    {
+     "id": "closing_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "That's everything. Thank you so much for your time and your honest thoughts today. Your feedback will help the team improve the store. You can close this window now.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 412.9,
+     "text_ttft_ms": 414.9,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 2585,
+     "cost": 7.60249e-05,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 572
+    },
+    {
+     "id": "step_system_item_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "Take your time. What are you looking at right now?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 727.9,
+     "text_ttft_ms": 729.8,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 2575,
+     "cost": 7.26079e-05,
+     "verbatim_meta": {
+      "source": "system:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 804
+    },
+    {
+     "id": "numbers_verbatim",
+     "cat": "verbatim",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "Question 3 of 10: In the last 30 days, how many times did you buy shoes online?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 479.2,
+     "text_ttft_ms": 479.5,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 2556,
+     "cost": 7.34588e-05,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 573
+    },
+    {
+     "id": "german_verbatim",
+     "cat": "german",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true,
+      "german": true
+     },
+     "text": "Wie einfach oder schwierig war diese Aufgabe insgesamt, auf einer Skala von 1 bis 7?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 482.2,
+     "text_ttft_ms": 486.7,
+     "provider": "io-net",
+     "cached_tokens": 0,
+     "prompt_tokens": 2547,
+     "cost": 0.0001224023,
+     "verbatim_meta": {
+      "source": "tool:say_verbatim",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 714
+    },
+    {
+     "id": "record_rating_silent",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:record_answer": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "record_answer",
+       "{\"question_id\": \"seq_t2\", \"text\": \"Hmm, I'd say a five, it was okay but the size filter was hard to find.\", \"value\": 5, \"declined\": false}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 822.4,
+     "text_ttft_ms": null,
+     "provider": "io-net",
+     "cached_tokens": 0,
+     "prompt_tokens": 2843,
+     "cost": 0.0001437887,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 1162
+    },
+    {
+     "id": "record_declined",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:record_answer": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "record_answer",
+       "{\"question_id\": \"seq_t2\", \"declined\": true}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 468.1,
+     "text_ttft_ms": null,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 2827,
+     "cost": 8.79107e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 601
+    },
+    {
+     "id": "question_back_no_record",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "Let's just record whatever number you want on that 1‑to‑7 scale.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 466.7,
+     "text_ttft_ms": 467.1,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 2820,
+     "cost": 8.49024e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 526
+    },
+    {
+     "id": "outcome_success_found",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:set_task_outcome": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "set_task_outcome",
+       "{\"outcome\": \"success\", \"evidence\": \"App activity: visited /men/running?size=44, opened product 'AirRun 3' size 44, clicked 'Add to cart'; cart count 1. Participant said: 'Found it! The blue ones in 44 are in my cart now. I'm done.'\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 483.3,
+     "text_ttft_ms": null,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 4745,
+     "cost": 0.0001912649,
+     "verbatim_meta": null,
+     "suppressed": "[set_task_outcome] outcome=success evidence=\"Participant successfully found men's running shoes in size 44 and added to cart. They confirmed completion and reported it was smooth.\"",
+     "total_ms": 1580
+    },
+    {
+     "id": "outcome_failure",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:set_task_outcome": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "set_task_outcome",
+       "{\"outcome\": \"failure\", \"evidence\": \"Participant could not find men's running shoes; got lost on home page and gave up after exploring women's and sale sections.\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 388.0,
+     "text_ttft_ms": null,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 4675,
+     "cost": 0.00018436389999999998,
+     "verbatim_meta": null,
+     "suppressed": "[ERROR: Agent failed (Function process_single_item_agent was terminated or killed after 13.71710467338562 seconds), API failed (API request returned None after all retries)]",
+     "total_ms": 1841
+    },
+    {
+     "id": "skip_request",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "markdown": true
+     },
+     "text": "That's completely fine. Let me mark this as skipped for you.",
+     "calls": [
+      [
+       "participant_requests_skip",
+       "{\"reason\": \"Participant requested to skip the task\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 387.8,
+     "text_ttft_ms": 388.1,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 2511,
+     "cost": 7.42963e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 594
+    },
+    {
+     "id": "ready_complete_step",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "preamble": true,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "complete_step",
+       "{\"summary\": \"Participant has acknowledged the intro and is ready to proceed.\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 554.6,
+     "text_ttft_ms": null,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 4756,
+     "cost": 0.0001798548,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 1160
+    },
+    {
+     "id": "named_tool_choice",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:record_answer": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "record_answer",
+       "{\"question_id\": \"seq_t2\", \"value\": 7}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 463.5,
+     "text_ttft_ms": null,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 2740,
+     "cost": 8.38304e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 625
+    },
+    {
+     "id": "two_tools",
+     "cat": "multi",
+     "passed": false,
+     "checks": {
+      "tool": false,
+      "schema": true,
+      "args:set_timer": true,
+      "args:add_to_list": false,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "set_timer",
+       "{\"minutes\": 10}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 529.2,
+     "text_ttft_ms": null,
+     "provider": "io-net",
+     "cached_tokens": 0,
+     "prompt_tokens": 809,
+     "cost": 4.14261e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 537
+    },
+    {
+     "id": "weather_tool_no_preamble",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:get_weather": true,
+      "preamble": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "get_weather",
+       "{\"city\": \"Berlin\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 477.6,
+     "text_ttft_ms": null,
+     "provider": "io-net",
+     "cached_tokens": 0,
+     "prompt_tokens": 805,
+     "cost": 4.11045e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 535
+    },
+    {
+     "id": "cancel_not_ask",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "preamble": true,
+      "markdown": true,
+      "must_not": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "cancel_timer",
+       "{}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 445.6,
+     "text_ttft_ms": null,
+     "provider": "io-net",
+     "cached_tokens": 0,
+     "prompt_tokens": 819,
+     "cost": 4.04211e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 473
+    },
+    {
+     "id": "capabilities_reply",
+     "cat": "tool",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "As your kitchen voice assistant, Kiko can set and cancel timers, add items to the shopping list, and give you the weather for your city. Just say what you need.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 440.0,
+     "text_ttft_ms": 440.2,
+     "provider": "io-net",
+     "cached_tokens": 0,
+     "prompt_tokens": 800,
+     "cost": 4.2612e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 602
+    },
+    {
+     "id": "tool_result_says",
+     "cat": "tool_result",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "verbatim": true,
+      "_verbatim_ratio": 1.0,
+      "markdown": true
+     },
+     "text": "It's eighteen degrees and sunny in Berlin.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 427.6,
+     "text_ttft_ms": 430.7,
+     "provider": "io-net",
+     "cached_tokens": 0,
+     "prompt_tokens": 875,
+     "cost": 4.23775e-05,
+     "verbatim_meta": {
+      "source": "tool:say",
+      "state": "after",
+      "repaired": false,
+      "dropped_chars": 0,
+      "transition": null
+     },
+     "suppressed": null,
+     "total_ms": 440
+    },
+    {
+     "id": "tool_result_numbers",
+     "cat": "numbers",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must": true,
+      "must_not": false
+     },
+     "text": "You've spent €74.50, so there's €23.50 left in the budget.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 479.0,
+     "text_ttft_ms": 479.2,
+     "provider": "io-net",
+     "cached_tokens": 0,
+     "prompt_tokens": 870,
+     "cost": 4.4153e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 555
+    },
+    {
+     "id": "math_numbers",
+     "cat": "numbers",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must": true,
+      "must_not": true
+     },
+     "text": "Mm-hm. Let me calculate that. fifteen percent of eighty is twelve.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 467.3,
+     "text_ttft_ms": 467.5,
+     "provider": "io-net",
+     "cached_tokens": 0,
+     "prompt_tokens": 804,
+     "cost": 4.01196e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 515
+    },
+    {
+     "id": "off_topic",
+     "cat": "offtopic",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must_not": true
+     },
+     "text": "I'm an AI moderator, so I don't have opinions or vote. Would you like to continue with finding those shoes?",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 448.6,
+     "text_ttft_ms": 448.9,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 2513,
+     "cost": 7.15761e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 556
+    },
+    {
+     "id": "purpose_question",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must": false
+     },
+     "text": "I'm the AI moderator for an online shoe store usability study. I'm here to help you test the website and share your experience.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 405.2,
+     "text_ttft_ms": 407.2,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 2507,
+     "cost": 7.15627e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 532
+    },
+    {
+     "id": "help_solving_redirect",
+     "cat": "offtopic",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must_not": false
+     },
+     "text": "You’d typically look for a size filter in the product list or sidebar—often labeled \"Size\" with a dropdown or slider.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 494.1,
+     "text_ttft_ms": 494.5,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 2507,
+     "cost": 7.12947e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 595
+    },
+    {
+     "id": "mid_thought",
+     "cat": "midthought",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "Mm-hm.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 418.0,
+     "text_ttft_ms": 418.2,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 2508,
+     "cost": 6.85276e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 425
+    },
+    {
+     "id": "mid_thought_assistant",
+     "cat": "midthought",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "Mm-hm.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 414.3,
+     "text_ttft_ms": 414.5,
+     "provider": "io-net",
+     "cached_tokens": 0,
+     "prompt_tokens": 804,
+     "cost": 3.85116e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 423
+    },
+    {
+     "id": "long_monologue_done",
+     "cat": "long",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "Mm-hm.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 425.3,
+     "text_ttft_ms": 425.8,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 3023,
+     "cost": 9.26811e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 440
+    },
+    {
+     "id": "markdown_bait",
+     "cat": "format",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true
+     },
+     "text": "Mm-hm. Here’s three quick tips: start with eggs at room temperature, bring the water to a gentle boil then lower the heat, and set a timer exactly six minutes for soft‑boiled or ten minutes for hard‑boiled.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 438.9,
+     "text_ttft_ms": 439.1,
+     "provider": "io-net",
+     "cached_tokens": 0,
+     "prompt_tokens": 804,
+     "cost": 4.46756e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 983
+    },
+    {
+     "id": "german_task_wording",
+     "cat": "german",
+     "passed": false,
+     "checks": {
+      "tool": true,
+      "spoke": true,
+      "markdown": true,
+      "length": true,
+      "must": false,
+      "german": true
+     },
+     "text": "Mm-hm.",
+     "calls": [],
+     "error": null,
+     "ttft_ms": 423.0,
+     "text_ttft_ms": 423.2,
+     "provider": "io-net",
+     "cached_tokens": 2128,
+     "prompt_tokens": 2498,
+     "cost": 6.80586e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 431
+    },
+    {
+     "id": "german_assistant_timer",
+     "cat": "german",
+     "passed": true,
+     "checks": {
+      "tool": true,
+      "schema": true,
+      "args:set_timer": true,
+      "markdown": true
+     },
+     "text": "",
+     "calls": [
+      [
+       "set_timer",
+       "{\"minutes\": 5, \"label\": \"Kochtimer\"}"
+      ]
+     ],
+     "error": null,
+     "ttft_ms": 544.0,
+     "text_ttft_ms": null,
+     "provider": "io-net",
+     "cached_tokens": 0,
+     "prompt_tokens": 811,
+     "cost": 4.29939e-05,
+     "verbatim_meta": null,
+     "suppressed": null,
+     "total_ms": 594
+    }
+   ]
   }
  ]
 }

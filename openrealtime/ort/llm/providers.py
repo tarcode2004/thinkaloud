@@ -591,6 +591,7 @@ async def hedged_stream(open_fn: Callable[[str], Any], sb: Scoreboard, *, hedge:
         if not ended:
             # success is recorded once usage (and cached_tokens) is known, if it arrives
             cached = None
+            failed = False
             try:
                 async for r in winner.agen:
                     if getattr(r, "kind", None) == "usage" and isinstance(getattr(r, "data", None), dict):
@@ -598,13 +599,22 @@ async def hedged_stream(open_fn: Callable[[str], Any], sb: Scoreboard, *, hedge:
                         cached = det.get("cached_tokens") or 0
                         pt = r.data.get("prompt_tokens") or tokens
                         sb.record_success(winner.provider, ttft_own, pt, cached)
+                    elif getattr(r, "kind", None) == "error" and not failed:
+                        # the provider reported a failure inside the stream (no exception is raised)
+                        failed = True
+                        code = (getattr(r, "data", None) or {}).get("code")
+                        sb.record_error(winner.provider, code if isinstance(code, int) else 502,
+                                        message=f"mid-stream: {getattr(r, 'text', '')}")
                     yield r
             except Exception as e:  # mid-stream disconnect / provider error after first token
+                failed = True
                 sb.record_error(winner.provider, getattr(e, "status", None) or 502,
                                 message=f"mid-stream: {e}")
                 raise
             finally:
-                if cached is None:
+                # not after a failure: record_success would reset consecutive_errors (the cooldown
+                # of a provider that keeps dying mid-stream would never grow) and its error rate
+                if cached is None and not failed:
                     sb.record_success(winner.provider, ttft_own, tokens, cached_for(winner.provider))
     finally:
         await _kill_all(attempts)

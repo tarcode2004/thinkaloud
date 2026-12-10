@@ -137,8 +137,8 @@ async def _offer(client, token=None):
 
 async def test_concurrent_offers_respect_max_sessions():
     async with running_app(max_sessions=2) as client:
-        tok = (await mint(client))["value"]
-        results = await asyncio.gather(*[_offer(client, tok) for _ in range(4)])
+        # one key per offer: a single key is limited separately (max_sessions_per_token, test_limits.py)
+        results = await asyncio.gather(*[_offer(client) for _ in range(4)])
         codes = sorted(r.status for _, r in results)
         assert codes == [201, 201, 503, 503], codes
         assert len(client.app[STATE].sessions) == 2 and client.app[STATE]._reserved == 0

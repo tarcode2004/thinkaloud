@@ -32,6 +32,7 @@ FRAME_MS = 20
 FRAME_24 = OUT_SR * FRAME_MS // 1000      # 480
 FRAME_48 = RTC_SR * FRAME_MS // 1000      # 960
 MIC_GAP_S = 0.3                           # no mic frame for this long → feed silence
+KILL_FLUSH_S = 0.25                       # time for a final `error` event to leave before the call is closed
 
 
 class PassThroughAudioJitterBuffer:
@@ -320,6 +321,7 @@ class Call:
                     self.mic_gaps += 1
                     continue
                 got_any = True
+                self.session.touch()      # a real frame from the peer (the silence fed for gaps above is not)
                 x, sr = frame_to_mono_float(frame)
                 # Lost / jitter-buffer-dropped RTP packets leave holes in the RTP timeline (aiortc
                 # drops whole runs of frames around a loss). Fill them with silence so the input
@@ -361,6 +363,14 @@ class Call:
             log.info("call %s not connected after %.0fs (%s): closing", self.id, timeout, self.pc.connectionState)
             await self.close()
 
+    async def kill(self, code: str, message: str, **_kw) -> None:
+        """Server-side end (lifetime, idle, replaced): say why on the event channel, then hang up."""
+        if self.closed:
+            return
+        self._on_event(E.error_event(code, message))
+        await asyncio.sleep(KILL_FLUSH_S)
+        await self.close()
+
     async def close(self) -> None:
         if self.closed:
             return
@@ -376,13 +386,15 @@ class Call:
             await self.pc.close()
 
 
-async def create_call(state, offer_sdp: str, token, model: str | None) -> Call:
+async def create_call(state, offer_sdp: str, token, model: str | None, patch: dict | None = None, slot=None) -> Call:
+    """`slot`: the admission from `state.admit()`; the caller gives it back if this raises."""
     from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 
+    output = RTCAudioOutput(state.cfg.webrtc_playout_delay_ms)
+    # may raise SessionConfigError: before the peer connection exists, so nothing is left to close
+    session = state.new_session(token, model, transport="webrtc", output_factory=lambda s: output, patch=patch)
     servers = [RTCIceServer(urls=u) for u in state.cfg.stun]
     pc = RTCPeerConnection(RTCConfiguration(iceServers=servers))
-    output = RTCAudioOutput(state.cfg.webrtc_playout_delay_ms)
-    session = state.new_session(token, model, transport="webrtc", output_factory=lambda s: output)
     call = Call(state, session, pc, output)
 
     @pc.on("datachannel")
@@ -409,9 +421,16 @@ async def create_call(state, offer_sdp: str, token, model: str | None) -> Call:
         await pc.close()
         await session.close()
         raise
+    if slot is None:                     # direct use (tests, embedding): admitted here, unconditionally
+        from .server import Slot
+        slot = Slot(state._group(token), None, state.clock())
     state.calls[call.id] = call
-    state.track(session)
-    call.start()
-    session.start()
+    state.bind(slot, session, call.kill)
+    try:
+        call.start()
+        session.start()
+    except Exception:
+        await call.close()
+        raise
     call.tasks.append(asyncio.get_running_loop().create_task(call._connect_watchdog(state.cfg.webrtc_connect_timeout_s)))
     return call

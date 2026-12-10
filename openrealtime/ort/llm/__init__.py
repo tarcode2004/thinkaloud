@@ -72,7 +72,7 @@ def _as_dict(cfg: Any) -> dict:
 def make_llm(cfg: Any = None) -> LLM:
     """Build the configured LLM.
 
-    ``cfg`` may be None, a string ('openrouter' | 'mock') or a dict with optional keys:
+    ``cfg`` may be None, a string ('openai' | 'openrouter' | 'mock') or a dict with optional keys:
       llm, model, providers (list or comma str), hedge (bool), hedge_delay_ms,
       preamble ('allow'|'smart'|'suppress', default 'smart'), voice_prompt (bool|'v1'|str),
       instructions_layout ('tail'|'inline', default 'tail': per-response '# NOW' sections
@@ -95,4 +95,8 @@ def make_llm(cfg: Any = None) -> LLM:
         from .openrouter import OpenRouterLLM
 
         return OpenRouterLLM(c)
-    raise ValueError(f"unknown llm kind {kind!r} (expected 'openrouter' or 'mock')")
+    if kind in ("openai", "gpt"):
+        from .openai_responses import make_openai_llm
+
+        return make_openai_llm(c)
+    raise ValueError(f"unknown llm kind {kind!r} (expected 'openai', 'openrouter' or 'mock')")

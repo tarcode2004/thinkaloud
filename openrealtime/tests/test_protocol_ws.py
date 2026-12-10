@@ -439,7 +439,8 @@ async def test_llm_error_gives_failed_response():
         rd = await rt.wait_for("response.done")
         assert rd["response"]["status"] == "failed"
         assert rd["response"]["status_details"]["type"] == "failed"
-        assert "provider exploded" in rd["response"]["status_details"]["error"]["message"]
+        # the provider's own words stay in the server log (see test_limits.py)
+        assert "provider exploded" not in json.dumps(rd)
         await rt.close()
 
 
@@ -601,7 +602,7 @@ async def test_interrupted_llm_stream_completes_with_spoken_text():
         await rt.close()
 
 
-def test_chunk_marks_ignore_punctuation_tokens_in_word_timings():
+async def test_chunk_marks_ignore_punctuation_tokens_in_word_timings():
     """Kokoro reports ', ' and '.' as separate 'words': they must not shift the display words."""
     from ort.session import OUT_SR, _chunk_marks
     text = "Let me walk you through the whole checkout flow, step by step."

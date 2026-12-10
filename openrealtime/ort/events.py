@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import os
 import secrets
 import string
 import time
@@ -109,6 +110,8 @@ def normalize_session_patch(patch: dict) -> dict:
         out()["format"] = fmt(p.pop("output_audio_format"))
     if "modalities" in p:
         mods = p.pop("modalities")
+        if mods is not None and not isinstance(mods, list):
+            raise _bad_type("session.modalities", "an array", mods)
         p.setdefault("output_modalities", ["audio"] if "audio" in (mods or []) else ["text"])
     if "max_response_output_tokens" in p:
         p["max_output_tokens"] = p.pop("max_response_output_tokens")
@@ -165,9 +168,35 @@ _FORMATS = ("audio/pcm", "audio/pcmu", "audio/pcma")
 MAX_OUTPUT_TOKENS = 4096
 
 
+def _env_int(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.environ.get(name, "") or default))
+    except ValueError:
+        return default
+
+
+# Instructions and tools go into every LLM request of a session and are kept per ephemeral key.
+MAX_INSTRUCTIONS_CHARS = _env_int("ORT_MAX_INSTRUCTIONS_CHARS", 100_000)
+MAX_TOOLS = _env_int("ORT_MAX_TOOLS", 64)
+MAX_TOOLS_CHARS = _env_int("ORT_MAX_TOOLS_CHARS", 100_000)
+
+
+def validate_instructions(v: Any, param: str) -> None:
+    if not isinstance(v, str):
+        raise _bad_type(param, "a string", v)
+    if len(v) > MAX_INSTRUCTIONS_CHARS:
+        raise SessionConfigError(f"Invalid '{param}': string too long. Expected a string with maximum length "
+                                 f"{MAX_INSTRUCTIONS_CHARS}, but got a string with length {len(v)} instead.",
+                                 param, "string_above_max_length")
+
+
 def validate_tools(tools: Any, param: str) -> None:
     if not isinstance(tools, list):
         raise _bad_type(param, "an array", tools)
+    if len(tools) > MAX_TOOLS:
+        raise SessionConfigError(f"Invalid '{param}': array too long. Expected an array with maximum length "
+                                 f"{MAX_TOOLS}, but got an array with length {len(tools)} instead.",
+                                 param, "array_above_max_length")
     for i, t in enumerate(tools):
         p = f"{param}[{i}]"
         if not isinstance(t, dict):
@@ -182,6 +211,14 @@ def validate_tools(tools: Any, param: str) -> None:
             raise _bad_type(f"{p}.description", "a string", t["description"])
         if t.get("parameters") is not None and not isinstance(t["parameters"], dict):
             raise _bad_type(f"{p}.parameters", "an object", t["parameters"])
+    if tools:
+        try:
+            size = len(json.dumps(tools, default=str))
+        except (ValueError, RecursionError):
+            raise _bad_value(param, f"Invalid '{param}': tool definitions are nested too deeply.")
+        if size > MAX_TOOLS_CHARS:
+            raise SessionConfigError(f"Invalid '{param}': tool definitions too large ({size} characters of JSON, "
+                                     f"maximum {MAX_TOOLS_CHARS}).", param, "tools_too_large")
 
 
 def validate_tool_choice(tc: Any, param: str, tools: list | None = None) -> None:
@@ -238,6 +275,13 @@ def _validate_turn_detection(td: Any, param: str) -> None:
     for k in ("create_response", "interrupt_response"):
         if k in td and not isinstance(td[k], bool):
             raise _bad_type(f"{param}.{k}", "a boolean", td[k])
+    # non-OpenAI tuning knobs read by ort.turn.TurnDetector (int()/float() there would raise)
+    for k in ("min_speech_ms", "pause_ms", "energy_floor_dbfs", "onset_snr_db", "primary_margin_db",
+              "primary_escape_ms", "primary_ceiling_dbfs", "barge_in_min_speech_ms"):
+        if td.get(k) is not None and not _is_num(td[k]):
+            raise _bad_type(f"{param}.{k}", "a number", td[k])
+    if td.get("primary_gate") is not None and not isinstance(td["primary_gate"], bool):
+        raise _bad_type(f"{param}.primary_gate", "a boolean", td["primary_gate"])
 
 
 def _validate_format(f: Any, param: str) -> None:
@@ -269,8 +313,9 @@ def validate_truncation(t: Any, param: str = "session.truncation") -> None:
 
 def validate_session(s: dict) -> None:
     """Type/range checks of a complete (merged) session object. Raises SessionConfigError."""
-    if not isinstance(s.get("instructions"), str):
-        raise _bad_type("session.instructions", "a string", s.get("instructions"))
+    if not isinstance(s.get("model"), str):
+        raise _bad_type("session.model", "a string", s.get("model"))
+    validate_instructions(s.get("instructions"), "session.instructions")
     validate_modalities(s.get("output_modalities"), "session.output_modalities")
     validate_tools(s.get("tools"), "session.tools")
     validate_tool_choice(s.get("tool_choice"), "session.tool_choice")
@@ -350,8 +395,8 @@ def validate_response_spec(spec: Any, session: dict) -> None:
     """response.create `response` object (OpenAI GA). Raises SessionConfigError."""
     if not isinstance(spec, dict):
         raise _bad_type("response", "an object", spec)
-    if spec.get("instructions") is not None and not isinstance(spec["instructions"], str):
-        raise _bad_type("response.instructions", "a string", spec["instructions"])
+    if spec.get("instructions") is not None:
+        validate_instructions(spec["instructions"], "response.instructions")
     if "conversation" in spec and spec["conversation"] not in ("auto", "none", None):
         raise _bad_value("response.conversation", f"Invalid value: '{spec['conversation']}'. Supported values are: 'auto' and 'none'.")
     if spec.get("tools") is not None:

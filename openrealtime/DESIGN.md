@@ -62,11 +62,21 @@ class StreamingTranscriber:  # partial transcripts while the user is talking
 # ort/turn.py
 @dataclass
 class TurnEvent: type: Literal['speech_started','speech_stopped']; audio_ms: int  # position in the input stream
+    # speech_stopped also carries acoustic evidence (optional; a detector without it gets no evidence-based filtering):
+    # voiced_ms, level_db, ref_db (the user's usual level before this utterance), escaped, seq (for discard_level)
 class TurnDetector:
-    def __init__(self, cfg: dict): ...  # realtime turn_detection object or None (manual)
+    def __init__(self, cfg: dict, defaults: dict|None = None): ...  # realtime turn_detection object or None (manual);
+                                                                    # defaults = Config.turn_defaults() (primary-speaker gate)
     def update(self, cfg: dict|None): ...
     def feed(self, pcm16k_chunk: np.ndarray) -> list[TurnEvent]  # sync, cheap, call per 20-32 ms chunk
     # speech_stopped audio_ms = end of speech (before trailing silence), like OpenAI.
+    # optional, used by the session when present:
+    pending_start_ms: int|None            # earliest audio a coming speech_started may claim (the session keeps it buffered)
+    def utterance_stats(self) -> dict     # evidence so far, for the speculative transcript at a pause
+    def discard_level(self, seq: int)     # that utterance's transcript was noise: not the user's level
+
+# ort/noise.py  (no models: phrase lists, prompt-leak test, counters for /health)
+def classify(text, prompt=None, ev: Evidence|None=None, ...) -> 'prompt_leak'|'stock_phrase'|'weak_audio'|None
 
 # ort/tts.py
 class TTS:
@@ -91,6 +101,22 @@ input_audio_buffer.committed, conversation.item.added/done (+ legacy conversatio
 response.output_text.delta/done (text modality), response.function_call_arguments.delta/**done**,
 **response.done** (status completed|cancelled|failed, output, usage), **output_audio_buffer.started/stopped/cleared** (WebRTC),
 rate_limits.updated, **error**.
+
+Noise (non-OpenAI, see README "Background noise and bystanders"): an utterance whose transcript is
+judged to be noise still produces the normal event sequence, with
+`conversation.item.input_audio_transcription.completed.transcript == ""` and an extra field
+`noise: {reason}`; ThinkAloud's client treats an empty transcript as "nothing was said" and resumes
+a moderator turn that the utterance had cut off. Speech-like audio below the primary-speaker gate
+produces no events at all. The decision points: `ort.stt.STT._guard` (decoder confidences + Silero
+on the utterance), `Session._stt_text` (`ort.noise.classify` with the turn detector's evidence, for
+any engine), `ort.turn.TurnDetector` (`_step` onset gate, `_gate_in_turn`, `_record_level`).
+
+Server-initiated ends: an `error` event (code `session_expired`, `session_idle_timeout` or
+`session_replaced`) on the event channel, then the transport closes (WebSocket close frame 1000,
+or 1008 for `session_replaced`; WebRTC: the peer connection is closed). Admission, eviction and the
+lifetime / idle watchdog live in `ServerState` (`admit` → `bind` → `untrack`, `reap`); a session
+only reports `age_s()` / `idle_s()`. A response refused or cut by the per-session LLM budget ends
+as `response.done` with status `failed`, `status_details.error.code = session_budget_exceeded`.
 
 ## Quality bars ("as good as possible")
 - Voice-to-voice latency (end of user speech → first audio): target p50 < 900 ms with Parasail.

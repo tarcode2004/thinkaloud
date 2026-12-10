@@ -11,17 +11,23 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
+import hmac
+import ipaddress
 import json
 import logging
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Awaitable, Callable
 
 from aiohttp import web
 
 from . import events as E
+from . import noise
 from .config import Config
-from .session import SCHED, Engine, NullOutput, Session
+from .session import LIMIT_COUNTERS, SCHED, Engine, NullOutput, Session
 
 log = logging.getLogger("ort.server")
 
@@ -29,16 +35,74 @@ STATE: web.AppKey["ServerState"] = web.AppKey("ort_state")
 CORS_HEADERS = "Authorization, Content-Type, OpenAI-Beta, OpenAI-Organization, OpenAI-Project, X-Requested-With"
 
 
+OWNER_HEADER = "X-ORT-Owner"     # optional, on the minting endpoints: keys of one owner share the per-token cap
+
+
+def client_ip(request: web.Request) -> str | None:
+    """The address a session is counted under, or None when it cannot be known.
+
+    X-Forwarded-For is client-controlled, so it is only read when the TCP peer is loopback or
+    private (a tunnel / reverse proxy next to this server), and only its last entry: that is the one
+    the proxy itself appended, whatever the client put before it. A loopback peer without the header
+    (local tools, tests, a proxy that does not forward addresses) is unknown and not limited.
+    IPv6 clients are counted per /64."""
+    def parse(v: str | None):
+        try:
+            ip = ipaddress.ip_address((v or "").strip().strip("[]"))
+        except ValueError:
+            return None
+        return getattr(ip, "ipv4_mapped", None) or ip
+
+    peer = parse(request.remote)
+    if peer is None:
+        return None
+    ip = peer
+    if peer.is_loopback or peer.is_private:
+        fwd = ",".join(request.headers.getall("X-Forwarded-For", [])).split(",")
+        last = parse(fwd[-1]) if fwd and fwd[-1].strip() else None
+        if last is not None:
+            ip = last
+        elif peer.is_loopback:
+            return None
+    if ip.version == 6:
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False).network_address) + "/64"
+    return str(ip)
+
+
+@dataclass(eq=False)
+class Slot:
+    """One admitted session: a reservation while it is being set up, then bound to its Session."""
+    group: str | None                 # per-token cap key (None: opened with the API key, not capped)
+    ip: str | None
+    opened: float
+    session: Session | None = None
+    kill: Callable[[str, str], Awaitable[None]] | None = None
+
+
 class ServerState:
-    def __init__(self, cfg: Config, engine: Engine | None):
+    def __init__(self, cfg: Config, engine: Engine | None, clock: Callable[[], float] | None = None):
         self.cfg = cfg
         self._engine = engine
+        self.clock: Callable[[], float] = clock or time.monotonic   # lifetime / idle (injectable in tests)
         self.tokens: dict[str, dict] = {}
         self.calls: dict[str, object] = {}
-        self.sessions: set[Session] = set()
-        self._reserved = 0          # slots held by WebRTC offers still being negotiated
+        self.slots: dict[Session, Slot] = {}
+        self._pending: list[Slot] = []     # admitted, session not created yet (WebRTC offers being negotiated)
+        self._kills: set[asyncio.Task] = set()
         self.started = time.time()
-        self.counters = {"sessions_total": 0, "tokens_minted": 0, "calls_total": 0}
+        self.counters = {"sessions_total": 0, "tokens_minted": 0, "calls_total": 0,
+                         "sessions_rejected_capacity": 0, "sessions_rejected_ip": 0, "sessions_rejected_token": 0,
+                         "sessions_replaced": 0, "sessions_expired": 0, "sessions_idle_closed": 0,
+                         "tokens_rejected": 0}
+
+    @property
+    def sessions(self):
+        """The live sessions (each holds one slot)."""
+        return self.slots.keys()
+
+    @property
+    def _reserved(self) -> int:
+        return len(self._pending)
 
     @property
     def engine(self) -> Engine:
@@ -64,7 +128,8 @@ class ServerState:
                 return False, None, "Invalid or expired ephemeral key."
             return True, rec, ""
         if self.cfg.api_key:
-            if key != self.cfg.api_key:
+            # constant-time: the endpoint is reachable from the internet (bytes: non-ASCII keys must not raise)
+            if not hmac.compare_digest((key or "").encode("utf-8", "replace"), self.cfg.api_key.encode("utf-8")):
                 return False, None, "Incorrect API key provided."
         return True, None, ""
 
@@ -73,9 +138,26 @@ class ServerState:
         for k in [k for k, v in self.tokens.items() if v["expires_at"] < now]:
             del self.tokens[k]
 
+    def mint(self, cfg: dict, ttl: int, owner: str | None = None) -> tuple[str, int] | None:
+        """Store a new ephemeral key bound to `cfg`. None when the store is full of unexpired keys:
+        refusing new ones (rather than dropping the oldest) keeps keys already handed out working."""
+        self._expire_tokens()
+        if len(self.tokens) >= max(1, int(self.cfg.max_tokens)):
+            self.counters["tokens_rejected"] += 1
+            return None
+        now = int(time.time())
+        value = E.new_id("ek", 32)
+        cfg["expires_at"] = now + ttl
+        self.tokens[value] = {"session": cfg, "expires_at": now + ttl, "created_at": now,
+                              "group": f"o:{owner}" if owner else f"t:{value}"}
+        self.counters["tokens_minted"] += 1
+        return value, now + ttl
+
     # --- sessions
     def build_session_config(self, patch: dict | None, model: str | None) -> dict:
         req_model = model or (patch or {}).get("model")
+        if req_model is not None and not isinstance(req_model, str):
+            raise E._bad_type("session.model", "a string", req_model)
         name, _ = self.cfg.resolve_model(req_model)
         p = dict(patch or {})
         p.pop("model", None)
@@ -90,30 +172,121 @@ class ServerState:
                 E.apply_session_patch(cfg, patch)
         else:
             cfg = self.build_session_config(patch, model)
-        s = Session(self.engine, self.cfg, cfg, transport=transport)
+        s = Session(self.engine, self.cfg, cfg, transport=transport, clock=self.clock)
         if output_factory is not None:
             s.attach_output(output_factory(s))
         self.counters["sessions_total"] += 1
         return s
 
     def at_capacity(self) -> bool:
-        return len(self.sessions) + self._reserved >= self.cfg.max_sessions
+        return len(self.slots) + len(self._pending) >= self.cfg.max_sessions
 
-    def reserve(self) -> bool:
-        """Hold a session slot across the awaits of an SDP negotiation (no over-admission)."""
+    @staticmethod
+    def _group(token: dict | None) -> str | None:
+        if token is None:
+            return None
+        return token.get("group") or f"t:{id(token)}"
+
+    def admit(self, token: dict | None, ip: str | None = None) -> tuple[Slot | None, tuple[int, str, str] | None]:
+        """Admission for one new session: (slot, None) or (None, (http status, code, message)).
+
+        Synchronous, so check and reservation cannot interleave with another admission. The slot must
+        be given back with `release()` on every path (`bind()` ties it to the session first).
+
+        Per token (or owner): at the cap, the *oldest* session of that token is closed to make room.
+        A client that reconnects usually still has its previous connection half-open on this side (the
+        heartbeat has not noticed yet); refusing the new one would lock that client out, and closing
+        its own oldest session costs nobody else anything. Whatever happens, one token holds at most
+        `max_sessions_per_token` slots."""
+        cfg = self.cfg
+        group = self._group(token)
+        cap = int(cfg.max_sessions_per_token or 0)
+        if group is not None and cap > 0:
+            live = sorted((sl for sl in self.slots.values() if sl.group == group), key=lambda sl: sl.opened)
+            pending = sum(1 for sl in self._pending if sl.group == group)
+            while live and len(live) + pending >= cap:
+                old = live.pop(0)
+                self.counters["sessions_replaced"] += 1
+                self.kill(old.session, "session_replaced",
+                          "This session was closed because the same key opened a newer one.", ws_code=1008)
+            if pending >= cap:      # only connections still being negotiated: nothing to evict
+                self.counters["sessions_rejected_token"] += 1
+                return None, (429, "session_limit_reached", "Too many concurrent sessions for this key")
+        ipcap = int(cfg.max_sessions_per_ip or 0)
+        if ip is not None and ipcap > 0:
+            n = sum(1 for sl in list(self.slots.values()) + self._pending if sl.ip == ip)
+            if n >= ipcap:
+                self.counters["sessions_rejected_ip"] += 1
+                return None, (429, "session_limit_reached", "Too many concurrent sessions from this address")
         if self.at_capacity():
-            return False
-        self._reserved += 1
-        return True
+            self.counters["sessions_rejected_capacity"] += 1
+            return None, (503, "session_limit_reached", "Too many concurrent sessions")
+        slot = Slot(group, ip, self.clock())
+        self._pending.append(slot)
+        return slot, None
 
-    def release(self) -> None:
-        self._reserved = max(0, self._reserved - 1)
+    def bind(self, slot: Slot, s: Session, kill: Callable[..., Awaitable[None]]) -> None:
+        """The admitted session exists: it now holds the slot until `untrack()`."""
+        self.release(slot)
+        slot.session, slot.kill = s, kill
+        self.slots[s] = slot
 
-    def track(self, s: Session) -> None:
-        self.sessions.add(s)
+    def release(self, slot: Slot | None) -> None:
+        """Give back a reservation that was not bound (idempotent)."""
+        if slot is not None:
+            with contextlib.suppress(ValueError):
+                self._pending.remove(slot)
 
     def untrack(self, s: Session) -> None:
-        self.sessions.discard(s)
+        self.slots.pop(s, None)
+
+    def kill(self, s: Session, code: str, message: str, **kw) -> asyncio.Task | None:
+        """Free a session's slot now and close it in the background: an `error` event with `code`
+        on its event channel, then the transport is closed."""
+        slot = self.slots.pop(s, None)
+        if slot is None or slot.kill is None:
+            return None
+        log.info("closing session %s: %s", s.id, code)
+
+        async def run() -> None:
+            try:
+                await asyncio.wait_for(slot.kill(code, message, **kw), 15)
+            except Exception:
+                log.warning("closing session %s (%s) failed", s.id, code, exc_info=True)
+            finally:
+                if not s.closed:               # the transport could not: never leave the session running
+                    with contextlib.suppress(Exception):
+                        await s.close()
+
+        t = asyncio.get_running_loop().create_task(run())
+        self._kills.add(t)
+        t.add_done_callback(self._kills.discard)
+        return t
+
+    def reap(self) -> list[asyncio.Task]:
+        """Close sessions past their lifetime and idle ones (see Session.idle_s)."""
+        life = float(self.cfg.max_session_s or 0)
+        idle = float(self.cfg.session_idle_timeout_s or 0)
+        out = []
+        for s in list(self.slots):
+            t = None
+            if life > 0 and s.age_s() >= life:
+                self.counters["sessions_expired"] += 1
+                t = self.kill(s, "session_expired", f"Your session hit the maximum duration of {life / 60:g} minutes.")
+            elif idle > 0 and s.idle_s() >= idle:
+                self.counters["sessions_idle_closed"] += 1
+                t = self.kill(s, "session_idle_timeout", f"The session was closed after {idle / 60:g} minutes without activity.")
+            if t is not None:
+                out.append(t)
+        return out
+
+    async def reaper(self) -> None:
+        while True:
+            await asyncio.sleep(max(0.01, float(self.cfg.reap_interval_s)))
+            try:
+                self.reap()
+            except Exception:  # pragma: no cover - the watchdog itself must survive
+                log.exception("session reaper failed")
 
 
 def _err(status: int, message: str, code: str | None = None, type_: str = "invalid_request_error", param=None):
@@ -145,12 +318,22 @@ async def cors_mw(request: web.Request, handler):
     return resp
 
 
+def _too_large(request: web.Request) -> web.HTTPException:
+    limit = request.app[STATE].cfg.max_http_body_bytes
+    return web.HTTPRequestEntityTooLarge(
+        max_size=limit, actual_size=request.content_length or 0, content_type="application/json",
+        text=json.dumps({"error": {"message": f"Request body too large (maximum {limit} bytes).",
+                                   "type": "invalid_request_error", "code": "request_too_large", "param": None}}))
+
+
 async def _json_body(request: web.Request) -> dict:
     if not request.can_read_body:
         return {}
     try:
-        b = await request.json()
-    except (ValueError, json.JSONDecodeError):
+        b = await request.json()      # bounded by the app's client_max_size (cfg.max_http_body_bytes)
+    except web.HTTPRequestEntityTooLarge:
+        raise _too_large(request)
+    except (ValueError, RecursionError):
         raise web.HTTPBadRequest(text=json.dumps({"error": {"message": "Invalid JSON body", "type": "invalid_request_error",
                                                             "code": "invalid_json", "param": None}}), content_type="application/json")
     return b if isinstance(b, dict) else {}
@@ -169,14 +352,23 @@ async def client_secrets(request: web.Request) -> web.Response:
         return _err(400, str(e), e.code, param=e.param)
     ttl = state.cfg.token_ttl_s
     ea = body.get("expires_after")
-    if isinstance(ea, dict) and isinstance(ea.get("seconds"), (int, float)):
+    if isinstance(ea, dict) and E._is_num(ea.get("seconds")):
         ttl = max(10, min(7200, int(ea["seconds"])))
-    now = int(time.time())
-    value = E.new_id("ek", 32)
-    cfg["expires_at"] = now + ttl
-    state.tokens[value] = {"session": cfg, "expires_at": now + ttl, "created_at": now}
-    state.counters["tokens_minted"] += 1
-    return web.json_response({"value": value, "expires_at": now + ttl, "session": cfg})
+    minted = state.mint(cfg, ttl, _owner(request))
+    if minted is None:
+        return _token_limit()
+    value, exp = minted
+    return web.json_response({"value": value, "expires_at": exp, "session": cfg})
+
+
+def _owner(request: web.Request) -> str | None:
+    """Who a key is minted for (opaque, optional). All keys of one owner share the per-token session cap."""
+    o = (request.headers.get(OWNER_HEADER) or "").strip()
+    return o[:128] or None
+
+
+def _token_limit() -> web.Response:
+    return _err(429, "Too many unexpired ephemeral keys. Try again later.", "token_limit_reached", "server_error")
 
 
 async def legacy_sessions(request: web.Request) -> web.Response:
@@ -190,11 +382,10 @@ async def legacy_sessions(request: web.Request) -> web.Response:
         cfg = state.build_session_config(body, body.get("model"))
     except E.SessionConfigError as e:
         return _err(400, str(e), e.code, param=e.param)
-    now = int(time.time())
-    value = E.new_id("ek", 32)
-    exp = now + state.cfg.token_ttl_s
-    cfg["expires_at"] = exp
-    state.tokens[value] = {"session": cfg, "expires_at": exp, "created_at": now}
+    minted = state.mint(cfg, state.cfg.token_ttl_s, _owner(request))
+    if minted is None:
+        return _token_limit()
+    value, exp = minted
     return web.json_response({**cfg, "client_secret": {"value": value, "expires_at": exp}})
 
 
@@ -204,15 +395,26 @@ async def calls(request: web.Request) -> web.Response:
     ok, token, err = state.authorize(state.bearer(request))
     if not ok:
         return _err(401, err, "invalid_api_key")
-    if not state.reserve():
-        return _err(503, "Too many concurrent sessions", "session_limit_reached", "server_error")
+    # The slot is held across the awaits of the SDP negotiation (no over-admission) and handed to the
+    # call once it exists; on every other path it is given back here.
+    slot, refused = state.admit(token, client_ip(request))
+    if slot is None:
+        status, code, message = refused
+        return _err(status, message, code, "server_error")
     try:
-        return await _calls(request, state, token)
+        return await _calls(request, state, token, slot)
     finally:
-        state.release()
+        state.release(slot)
 
 
-async def _calls(request: web.Request, state: ServerState, token) -> web.Response:
+async def _calls(request: web.Request, state: ServerState, token, slot: Slot) -> web.Response:
+    try:
+        return await _calls_body(request, state, token, slot)
+    except web.HTTPRequestEntityTooLarge:
+        raise _too_large(request)
+
+
+async def _calls_body(request: web.Request, state: ServerState, token, slot: Slot) -> web.Response:
     from .transport_webrtc import create_call
     ctype = request.content_type or ""
     patch = None
@@ -227,26 +429,24 @@ async def _calls(request: web.Request, state: ServerState, token) -> web.Respons
         if sess:
             try:
                 patch = json.loads(sess)
-            except ValueError:
+            except (ValueError, RecursionError):
                 return _err(400, "Invalid 'session' JSON", "invalid_json")
+            if not isinstance(patch, dict):
+                return _err(400, "Invalid type for 'session': expected an object.", "invalid_type", param="session")
     else:
         sdp = await request.text()
     if not sdp or "v=0" not in sdp:
         return _err(400, "Expected an SDP offer body", "invalid_offer")
     try:
-        call = await create_call(state, sdp, token, request.query.get("model") or (patch or {}).get("model"))
+        # The multipart `session` configures a call opened with a raw API key (an ephemeral key already
+        # carries its session). It is applied before the session starts, so session.created shows it.
+        call = await create_call(state, sdp, token, request.query.get("model") or (patch or {}).get("model"),
+                                 patch=patch if token is None else None, slot=slot)
     except E.SessionConfigError as e:
         return _err(400, str(e), e.code, param=e.param)
-    except Exception as e:
+    except Exception:
         log.exception("SDP negotiation failed")
-        return _err(400, f"SDP negotiation failed: {e}", "invalid_offer")
-    if patch and token is None:
-        try:
-            E.apply_session_patch(call.session.config, {k: v for k, v in patch.items() if k != "model"})
-            call.session._apply_turn_detection()
-        except E.SessionConfigError as e:
-            await call.close()
-            return _err(400, str(e), e.code, param=e.param)
+        return _err(400, "SDP negotiation failed: the offer could not be processed.", "invalid_offer")
     state.counters["calls_total"] += 1
     return web.Response(status=201, text=call.pc.localDescription.sdp, content_type="application/sdp",
                         headers={"Location": f"/v1/realtime/calls/{call.id}"})
@@ -270,7 +470,13 @@ async def health(request: web.Request) -> web.Response:
     return web.json_response({
         "ok": True, "uptime_s": round(time.time() - state.started, 1), "sessions": len(state.sessions),
         "calls": len(state.calls), "engine": getattr(eng, "name", None) if eng else "not_loaded",
-        "llm": state.cfg.llm, **state.counters, "scheduler": SCHED.snapshot(),
+        "llm": state.cfg.llm, **state.counters, **LIMIT_COUNTERS, "tokens": len(state.tokens),
+        "limits": {"max_sessions": state.cfg.max_sessions, "max_sessions_per_token": state.cfg.max_sessions_per_token,
+                   "max_sessions_per_ip": state.cfg.max_sessions_per_ip, "max_session_s": state.cfg.max_session_s,
+                   "session_idle_timeout_s": state.cfg.session_idle_timeout_s},
+        "scheduler": SCHED.snapshot(),
+        # background noise / bystanders: what was filtered (see ort/noise.py), next to "turns" for scale
+        "noise": noise.snapshot(),
     })
 
 
@@ -285,7 +491,8 @@ async def index(request: web.Request) -> web.StreamResponse:
 def create_app(cfg: Config | None = None, engine: Engine | None = None, *, warmup: bool = False) -> web.Application:
     from .transport_ws import handle_ws
     cfg = cfg or Config.from_env()
-    app = web.Application(middlewares=[cors_mw], client_max_size=32 * 1024 * 1024)
+    # HTTP bodies here are a session config or an SDP offer: small. (WebSocket frames have their own limit.)
+    app = web.Application(middlewares=[cors_mw], client_max_size=cfg.max_http_body_bytes)
     state = ServerState(cfg, engine)
     app[STATE] = state
     app.router.add_post("/v1/realtime/client_secrets", client_secrets)
@@ -300,6 +507,7 @@ def create_app(cfg: Config | None = None, engine: Engine | None = None, *, warmu
         app.router.add_static("/static/", sd, show_index=False)
 
     async def _startup(app):
+        state._reaper = asyncio.get_running_loop().create_task(state.reaper())
         if warmup:
             loop = asyncio.get_running_loop()
             t0 = time.time()
@@ -316,6 +524,11 @@ def create_app(cfg: Config | None = None, engine: Engine | None = None, *, warmu
                     log.warning("LLM warmup failed", exc_info=True)
 
     async def _cleanup(app):
+        reaper = getattr(state, "_reaper", None)
+        if reaper is not None:
+            reaper.cancel()
+        for t in list(state._kills):
+            t.cancel()
         for call in list(state.calls.values()):
             await call.close()
         for s in list(state.sessions):

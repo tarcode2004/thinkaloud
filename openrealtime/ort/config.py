@@ -3,7 +3,8 @@
 ORT_HOST / ORT_PORT            bind address (default 0.0.0.0:8787)
 ORT_API_KEY                    optional; when set, minting tokens / opening sessions with a raw key
                                requires `Authorization: Bearer $ORT_API_KEY` (ek_ tokens always work)
-OPENREALTIME_LLM               'openrouter' (default) | 'mock'
+OPENREALTIME_LLM               'openrouter' (default) | 'openai' (Responses API, OPENAI_API_KEY,
+                               ORT_LLM_MODEL default gpt-6.1-terra, falls back to OpenRouter) | 'mock'
 ORT_DEFAULT_MODEL              model echoed when the client names none (default gpt-realtime)
 ORT_MODEL_ALIASES              optional 'gpt-realtime=deepseek/deepseek-v4-flash,foo=bar' or JSON;
                                any requested model maps to the configured LLM (alias → ORT_LLM_MODEL override)
@@ -29,6 +30,43 @@ ORT_WS_HEARTBEAT_S             WebSocket ping interval; a client that misses a p
 ORT_WEBRTC_CONNECT_TIMEOUT_S   a WebRTC call that is not connected this long after the answer is closed (default 20)
 ORT_TTS_AHEAD_S                synthesize at most this much audio ahead of playback per response (default 2.0)
 ORT_MAX_EVENT_BYTES            largest accepted client event (default 16 MiB; bigger ones get an error event)
+
+Background noise and bystanders (see ort/noise.py and the "Bystanders" part of ort/turn.py; counters under
+"noise" in GET /health):
+ORT_NOISE_FILTER               1 (default): a transcript that is the transcription prompt coming back, a subtitle
+                               credit ("Thanks for watching") or a Whisper silence phrase ("Thank you.", "Bye.")
+                               with weak audio behind it is replaced by '' (input_audio_transcription.completed
+                               then carries transcript '' and `noise: {reason}`). 0: transcripts pass as they are
+ORT_HALLUCINATION_MIN_VOICED_MS  a silence phrase needs this much voiced audio to be believed (default 300)
+ORT_PRIMARY_GATE               1 (default): speech-like audio only starts / extends a turn or interrupts the
+                               assistant when it comes within ORT_PRIMARY_MARGIN_DB of the level the user has
+                               spoken at in this session. 0: every voice counts (the behaviour before the gate)
+ORT_PRIMARY_MARGIN_DB          how far below the user's usual level speech may be (default 10). Raise it (12-15)
+                               if a quiet participant is being ignored; lower it (7-8) if bystanders still get in
+ORT_PRIMARY_ESCAPE_MS          quieter speech starts a turn anyway once it went on this long without a 100 ms gap
+                               (default 2000; twice as long to extend a turn or interrupt the assistant; 0: never).
+                               Lower it if participants who lean far back are not heard; raise it if long
+                               stretches of background conversation get in
+ORT_PRIMARY_CEILING_DBFS       the gate is never above this level (default -24): speech louder than this always counts
+ORT_BARGE_IN_MIN_SPEECH_MS     speech must span this long to interrupt the assistant while it is audible (default
+                               250; the voiced audio needed stays turn_detection.min_speech_ms, 160)
+
+Limits for tokens that reach untrusted clients (0 switches a limit off):
+ORT_MAX_SESSIONS_PER_TOKEN     concurrent sessions per ephemeral key, or per `X-ORT-Owner` given when the key was
+                               minted (default 2). One more evicts that key's oldest session (`session_replaced`).
+ORT_MAX_SESSIONS_PER_IP        concurrent sessions per client address (default 8; IPv6 per /64). The address is
+                               the peer, or the last X-Forwarded-For entry when the peer is loopback / private
+                               (a tunnel or reverse proxy on this machine). Unknown addresses are not limited.
+ORT_MAX_SESSION_S              session lifetime (default 10800 = 3 h); then `session_expired` and close
+ORT_SESSION_IDLE_TIMEOUT_S     close a session after this long without any client event, client audio frame or
+                               assistant output (default 900; a streaming microphone is activity, even when silent)
+ORT_REAP_INTERVAL_S            how often lifetime / idle are checked (default 5)
+ORT_SESSION_MAX_LLM_REQUESTS   LLM requests per session, speculative / hedged / re-asked ones included (default 6000)
+ORT_SESSION_MAX_OUTPUT_TOKENS  LLM output tokens per session (default 500000)
+ORT_MAX_INSTRUCTIONS_CHARS     longest `instructions` in a session or response (default 100000)
+ORT_MAX_TOOLS / ORT_MAX_TOOLS_CHARS   tools per session or response (default 64) and their total JSON size (default 100000)
+ORT_MAX_TOKENS                 unexpired ephemeral keys kept at once (default 1000; further mints get 429)
+ORT_MAX_HTTP_BODY_BYTES        largest HTTP request body (default 1 MiB)
 """
 from __future__ import annotations
 
@@ -50,6 +88,14 @@ def _int(name: str, default: int) -> int:
         return int(os.environ.get(name, "") or default)
     except ValueError:
         return default
+
+
+def _float(name: str, default: float) -> float:
+    try:
+        v = float(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+    return v if v == v and abs(v) != float("inf") else default
 
 
 def _aliases(raw: str | None) -> dict[str, str]:
@@ -97,6 +143,28 @@ class Config:
     ws_heartbeat_s: float = 30.0
     webrtc_connect_timeout_s: float = 20.0
     max_input_buffer_s: int = 600
+    max_sessions_per_token: int = 2
+    max_sessions_per_ip: int = 8
+    max_session_s: float = 10800.0
+    session_idle_timeout_s: float = 900.0
+    reap_interval_s: float = 5.0
+    session_max_llm_requests: int = 6000
+    session_max_output_tokens: int = 500_000
+    max_tokens: int = 1000
+    max_http_body_bytes: int = 1024 * 1024
+    noise_filter: bool = True
+    hallucination_min_voiced_ms: int = 300
+    primary_gate: bool = True
+    primary_margin_db: float = 10.0
+    primary_escape_ms: int = 2000
+    primary_ceiling_dbfs: float = -24.0
+    barge_in_min_speech_ms: int = 250
+
+    def turn_defaults(self) -> dict:
+        """Server-side defaults for ort.turn.TurnDetector (a session's turn_detection may override them)."""
+        return {"primary_gate": self.primary_gate, "primary_margin_db": self.primary_margin_db,
+                "primary_escape_ms": self.primary_escape_ms, "primary_ceiling_dbfs": self.primary_ceiling_dbfs,
+                "barge_in_min_speech_ms": self.barge_in_min_speech_ms}
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -128,6 +196,22 @@ class Config:
             ws_heartbeat_s=max(1.0, float(_int("ORT_WS_HEARTBEAT_S", 30))),
             webrtc_connect_timeout_s=max(1.0, float(_int("ORT_WEBRTC_CONNECT_TIMEOUT_S", 20))),
             max_input_buffer_s=max(30, _int("ORT_MAX_INPUT_BUFFER_S", 600)),
+            max_sessions_per_token=max(0, _int("ORT_MAX_SESSIONS_PER_TOKEN", 2)),
+            max_sessions_per_ip=max(0, _int("ORT_MAX_SESSIONS_PER_IP", 8)),
+            max_session_s=max(0.0, float(_int("ORT_MAX_SESSION_S", 10800))),
+            session_idle_timeout_s=max(0.0, float(_int("ORT_SESSION_IDLE_TIMEOUT_S", 900))),
+            reap_interval_s=max(1.0, float(_int("ORT_REAP_INTERVAL_S", 5))),
+            session_max_llm_requests=max(0, _int("ORT_SESSION_MAX_LLM_REQUESTS", 6000)),
+            session_max_output_tokens=max(0, _int("ORT_SESSION_MAX_OUTPUT_TOKENS", 500_000)),
+            max_tokens=max(1, _int("ORT_MAX_TOKENS", 1000)),
+            max_http_body_bytes=max(16 * 1024, _int("ORT_MAX_HTTP_BODY_BYTES", 1024 * 1024)),
+            noise_filter=_bool("ORT_NOISE_FILTER", True),
+            hallucination_min_voiced_ms=max(0, _int("ORT_HALLUCINATION_MIN_VOICED_MS", 300)),
+            primary_gate=_bool("ORT_PRIMARY_GATE", True),
+            primary_margin_db=max(0.0, min(40.0, _float("ORT_PRIMARY_MARGIN_DB", 10.0))),
+            primary_escape_ms=max(0, _int("ORT_PRIMARY_ESCAPE_MS", 2000)),
+            primary_ceiling_dbfs=max(-80.0, min(0.0, _float("ORT_PRIMARY_CEILING_DBFS", -24.0))),
+            barge_in_min_speech_ms=max(0, min(5000, _int("ORT_BARGE_IN_MIN_SPEECH_MS", 250))),
         )
 
     def resolve_model(self, requested: str | None) -> tuple[str, str | None]:

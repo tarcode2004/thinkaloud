@@ -91,7 +91,8 @@ The settings are listed at the top of [`ort/config.py`](ort/config.py). The ones
 ## Tests and benchmarks
 
 ```bash
-.venv/bin/python -m pytest tests -q          # 257 offline tests (engine, LLM harness, protocol, WebRTC loopback)
+.venv/bin/python -m pytest tests -q          # offline tests (engine, LLM harness, protocol, WebRTC loopback)
+CUDA_VISIBLE_DEVICES= .venv/bin/python -m pytest tests -q   # same without touching the GPU (engine tests skip)
 .venv/bin/python bench/engine_bench.py       # VAD / smart-turn / STT / TTS latencies
 .venv/bin/python bench/v2v_bench.py --vad semantic_vad            # voice to voice, mock LLM
 .venv/bin/python bench/v2v_bench.py --vad semantic_vad --llm openrouter --runs 10   # real DeepSeek (costs a few cents)
@@ -101,6 +102,43 @@ ORT_LIVE_LLM=1 .venv/bin/python bench/llm_bench.py                # per-provider
 ```
 
 The tests never call OpenAI or OpenRouter. Live LLM checks only run when you opt in.
+
+## Background noise and bystanders
+
+In a room where other people talk, two things used to go wrong: Whisper "transcribed" murmur as `Thank you.` or as the transcription prompt itself (`Transcribe only in English`), and quiet speech from across the room counted as the user talking, which cut the assistant off and kept the user's turn open long after they had finished. Both are handled on the server; clients need no change.
+
+- **Noise transcripts become empty.** A transcript that is the transcription prompt coming back, a subtitle credit (`Thanks for watching`, `Untertitel im Auftrag des ZDF`), or a courtesy phrase (`Thank you.`, `Bye.`, `Danke.`, `Gracias.`, `Merci.`) with weak audio behind it is replaced by the empty string. "Weak" means less than `ORT_HALLUCINATION_MIN_VOICED_MS` of voiced audio (default 300), speech more than the gate margin below the user's usual level, or far more speech than the phrase can account for. A clearly spoken "Thank you." comes through. The client receives the usual `conversation.item.input_audio_transcription.completed` with `transcript: ""` plus a non-OpenAI field `noise: {"reason": "prompt_leak" | "stock_phrase" | "weak_audio"}`; the item stays in the conversation with an empty transcript and is not sent to the LLM. `ORT_NOISE_FILTER=0` switches this off.
+- **Only the primary speaker takes the floor.** The turn detector tracks the level the user speaks at in this session and, once it has heard them, speech-like audio more than `ORT_PRIMARY_MARGIN_DB` (default 10) below that neither starts a turn, nor interrupts the assistant, nor extends an open turn or resets its end-of-turn timer. For such audio the client receives nothing at all: no `speech_started`, no item.
+  - A user who moves away from the microphone is not locked out: quiet speech that runs for `ORT_PRIMARY_ESCAPE_MS` (default 2000) without a pause starts a turn anyway (twice that to extend a turn or interrupt the assistant), the reference then follows them down within a handful of turns, and it snaps back the moment they speak at their earlier level.
+  - Interrupting the assistant also needs `ORT_BARGE_IN_MIN_SPEECH_MS` (default 250) of continuous speech-like audio.
+  - `ORT_PRIMARY_GATE=0` restores the old behaviour. The same knobs can be set per session in `turn_detection` (`primary_gate`, `primary_margin_db`, `primary_escape_ms`, `primary_ceiling_dbfs`, `barge_in_min_speech_ms`).
+- **Judging it in production.** `GET /health` has a `noise` object: `transcripts_suppressed` (and per reason), `stt_*` (transcripts the Whisper engine itself returned empty), `gated_onsets`, `gated_barge_ins`, `gated_extensions`, `short_barge_ins`, `escapes`, next to `turns` for scale. `ORT_LOG_LEVEL=DEBUG` logs every gated segment with its level and the gate, and every suppressed transcript with its text.
+- **If a quiet participant is being ignored** (many `gated_*`, few `turns`): raise `ORT_PRIMARY_MARGIN_DB` to 13-15 or lower `ORT_PRIMARY_ESCAPE_MS`. **If bystanders still get in** (`escapes` climbing while nobody at the microphone talks): raise `ORT_PRIMARY_ESCAPE_MS` to 3000, or lower the margin to 8.
+
+`tests/noise_sweep.py` reproduces the numbers behind the defaults from the recordings in the repo's `tests/fixtures` (CPU only).
+
+## Limits and exposure
+
+The server is meant to sit behind a tunnel or reverse proxy, so every connection is bounded:
+
+- **Auth.** Set `ORT_API_KEY`. Without it anyone who can reach the port can mint tokens and open sessions. Ephemeral `ek_` tokens stay valid until they expire (`ORT_TOKEN_TTL_S`); a session opened with one outlives the token.
+- **Sessions.** `ORT_MAX_SESSIONS` concurrent sessions (default 16); further ones get `session_limit_reached`.
+- **Sessions per token.** One `ek_` token holds at most `ORT_MAX_SESSIONS_PER_TOKEN` sessions (default 2, enough for a WebRTC attempt next to its WebSocket fallback). One more closes that token's *oldest* session with `session_replaced`, so a client that reconnects while its old connection is still half-open gets in, and nobody else loses a slot.
+  - Tokens minted with the same `X-ORT-Owner: <id>` header on `POST /v1/realtime/client_secrets` share that cap. Send it (for example your own session id) if one end user can obtain several tokens, otherwise they can hold 2 slots per token.
+- **Sessions per address.** `ORT_MAX_SESSIONS_PER_IP` (default 8, IPv6 per /64); further ones get `session_limit_reached`. Behind a tunnel or proxy on the same machine or private network, the address is the last `X-Forwarded-For` entry (the one the proxy added). A loopback peer without that header is not limited. Lower it or set 0 if many participants share one NAT.
+- **Session lifetime.** `ORT_MAX_SESSION_S` (default 3 h). The client gets an `error` event with code `session_expired`, then the connection is closed.
+- **Idle sessions.** `ORT_SESSION_IDLE_TIMEOUT_S` (default 15 min) without any client event, client audio frame or assistant output ends the session with `session_idle_timeout`. A microphone that keeps streaming counts as activity even when it is silent, so a participant working quietly is never cut off; a socket that only answers pings is.
+- **LLM spend per session.** `ORT_SESSION_MAX_LLM_REQUESTS` (default 6000; speculative, hedged and re-asked requests count) and `ORT_SESSION_MAX_OUTPUT_TOKENS` (default 500000). Past either, responses end as `failed` with `session_budget_exceeded` (plus one `error` event) and no further LLM request is made. Each request is already bounded by `ORT_CONTEXT_TOKENS` in and 4096 tokens out.
+- **Instructions and tools.** `instructions` up to `ORT_MAX_INSTRUCTIONS_CHARS` (default 100000), `ORT_MAX_TOOLS` tools (default 64) of `ORT_MAX_TOOLS_CHARS` JSON in total (default 100000), in `session.update`, `response.create` and when minting.
+- **Tool schemas.** `pattern` and `patternProperties` in a client's tool schema are not evaluated (a crafted regular expression could block the server), `format` is not asserted and a `$ref` to a URL is never fetched. Everything else is validated.
+- **Tokens and HTTP bodies.** At most `ORT_MAX_TOKENS` unexpired tokens (default 1000; further mints get 429 `token_limit_reached`). HTTP bodies up to `ORT_MAX_HTTP_BODY_BYTES` (default 1 MiB), else 413.
+- **Client events.** `ORT_MAX_EVENT_BYTES` per event (default 16 MiB).
+- **Input audio.** A client that appends audio faster than the turn detector takes it is slowed down (the server stops reading once 120 s are queued) and nothing is lost; media that cannot wait (WebRTC) is dropped beyond 30 minutes of backlog. Uncommitted audio is capped at `ORT_MAX_INPUT_BUFFER_S`.
+- **Output.** A WebSocket client that stops reading is disconnected once 5000 events are queued for it.
+- **Errors.** When the LLM fails, the client gets a short code (`llm_error`, `rate_limited`, `insufficient_credits`, ...) and a generic message. The provider's own text is only in the server log.
+- **Not limited:** the number of conversation items a session keeps in memory, and input tokens per session beyond the request limit above.
+
+`GET /health` shows the limits and how often each was hit (`sessions_replaced`, `sessions_expired`, `sessions_idle_closed`, `sessions_rejected_*`, `tokens_rejected`, `llm_budget_exhausted`). Setting a limit to 0 switches it off.
 
 ## Differences from OpenAI Realtime
 
